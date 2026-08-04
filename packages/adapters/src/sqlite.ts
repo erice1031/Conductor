@@ -135,6 +135,7 @@ interface ControlActionRow {
   created_at: string;
   expires_at: string;
   confirmed_at: string | null;
+  result_task_id: string | null;
 }
 
 export class SqliteStore
@@ -625,7 +626,8 @@ export class SqliteStore
       if (sha256(confirmationPhrase) !== row.confirmation_sha256) {
         throw new Error("Control action confirmation phrase does not match.");
       }
-      this.#applyControlAction(
+      const resultTaskId = this.#applyControlAction(
+        row.id,
         row.type,
         row.target_id,
         row.requested_by,
@@ -634,9 +636,10 @@ export class SqliteStore
       this.#database
         .prepare(
           `UPDATE control_actions
-           SET status = 'confirmed', confirmed_at = ? WHERE id = ?`,
+           SET status = 'confirmed', confirmed_at = ?, result_task_id = ?
+           WHERE id = ?`,
         )
-        .run(timestamp, actionId);
+        .run(timestamp, resultTaskId ?? null, actionId);
       this.#database.exec("COMMIT");
     } catch (error) {
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
@@ -1455,12 +1458,27 @@ export class SqliteStore
         confirmation_sha256 TEXT NOT NULL,
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL,
-        confirmed_at TEXT
+        confirmed_at TEXT,
+        result_task_id TEXT REFERENCES tasks(id)
       );
       CREATE INDEX IF NOT EXISTS control_actions_status
         ON control_actions(status, expires_at);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (11, datetime('now'));
+    `);
+    const controlActionColumns = this.#database
+      .prepare("PRAGMA table_info(control_actions)")
+      .all() as unknown as { name: string }[];
+    if (
+      !controlActionColumns.some((column) => column.name === "result_task_id")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE control_actions ADD COLUMN result_task_id TEXT REFERENCES tasks(id);",
+      );
+    }
+    this.#database.exec(`
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (12, datetime('now'));
     `);
   }
 
@@ -1503,13 +1521,41 @@ export class SqliteStore
     type: ControlActionType,
     targetId: string,
   ): Promise<void> {
-    if (type === "task_cancel") {
+    if (
+      type === "task_cancel" ||
+      type === "task_retry" ||
+      type === "task_replay"
+    ) {
       const task = await this.get(targetId);
       if (task === undefined) throw new Error(`Task not found: ${targetId}`);
-      if (task.status === "succeeded" || task.status === "failed") {
+      if (
+        type === "task_cancel" &&
+        (task.status === "succeeded" || task.status === "failed")
+      ) {
         throw new Error(
           `Task ${targetId} cannot be cancelled from terminal status '${task.status}'.`,
         );
+      }
+      if (
+        type === "task_retry" &&
+        (!["failed", "cancelled"].includes(task.status) ||
+          task.metadata.retrySafe !== true)
+      ) {
+        throw new Error(
+          `Task ${targetId} is not an explicitly retry-safe terminal task.`,
+        );
+      }
+      if (type === "task_replay") {
+        if (task.status !== "succeeded") {
+          throw new Error(
+            `Task ${targetId} has no successful result to replay.`,
+          );
+        }
+        if ((await this.getExecution(targetId)) === undefined) {
+          throw new Error(
+            `Task ${targetId} succeeded without durable execution evidence.`,
+          );
+        }
       }
       return;
     }
@@ -1530,11 +1576,12 @@ export class SqliteStore
   }
 
   #applyControlAction(
+    actionId: string,
     type: ControlActionType,
     targetId: string,
     requestedBy: string,
     timestamp: string,
-  ): void {
+  ): string | undefined {
     if (type === "task_cancel") {
       const row = this.#database
         .prepare("SELECT status FROM tasks WHERE id = ?")
@@ -1571,6 +1618,106 @@ export class SqliteStore
           immediate ? "task.cancelled" : "task.cancellation_requested",
           timestamp,
           JSON.stringify({ requestedBy, source: "mission-control" }),
+        );
+      return;
+    }
+    if (type === "task_retry") {
+      const source = this.#database
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(targetId) as TaskRow | undefined;
+      if (
+        source === undefined ||
+        !["failed", "cancelled"].includes(source.status)
+      ) {
+        throw new Error(`Task ${targetId} is not eligible to retry.`);
+      }
+      const metadata = JSON.parse(source.metadata) as Record<string, unknown>;
+      if (metadata.retrySafe !== true) {
+        throw new Error(`Task ${targetId} is not explicitly retry-safe.`);
+      }
+      const resultTaskId = randomUUID();
+      const rootTaskId =
+        typeof metadata.retryRootTaskId === "string"
+          ? metadata.retryRootTaskId
+          : targetId;
+      const retryAttempt =
+        typeof metadata.controlRetryAttempt === "number"
+          ? metadata.controlRetryAttempt + 1
+          : 1;
+      this.#database
+        .prepare(
+          `INSERT INTO tasks
+            (id, idempotency_key, goal, capability, risk, status,
+             created_at, updated_at, metadata)
+           VALUES (?, NULL, ?, ?, ?, 'pending', ?, ?, ?)`,
+        )
+        .run(
+          resultTaskId,
+          source.goal,
+          source.capability,
+          source.risk,
+          timestamp,
+          timestamp,
+          JSON.stringify({
+            ...metadata,
+            retryOfTaskId: targetId,
+            retryRootTaskId: rootTaskId,
+            controlRetryAttempt: retryAttempt,
+          }),
+        );
+      const insertAudit = this.#database.prepare(
+        `INSERT INTO audit_events
+          (id, task_id, type, occurred_at, attributes)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
+      insertAudit.run(
+        randomUUID(),
+        targetId,
+        "task.retry_queued",
+        timestamp,
+        JSON.stringify({ requestedBy, actionId, resultTaskId }),
+      );
+      insertAudit.run(
+        randomUUID(),
+        resultTaskId,
+        "task.retry_created",
+        timestamp,
+        JSON.stringify({
+          requestedBy,
+          actionId,
+          retryOfTaskId: targetId,
+          retryRootTaskId: rootTaskId,
+          retryAttempt,
+        }),
+      );
+      return resultTaskId;
+    }
+    if (type === "task_replay") {
+      const task = this.#database
+        .prepare("SELECT status FROM tasks WHERE id = ?")
+        .get(targetId) as { status: TaskStatus } | undefined;
+      const execution = this.#database
+        .prepare("SELECT task_id FROM executions WHERE task_id = ?")
+        .get(targetId) as { task_id: string } | undefined;
+      if (task?.status !== "succeeded" || execution === undefined) {
+        throw new Error(`Task ${targetId} has no successful result to replay.`);
+      }
+      this.#database
+        .prepare(
+          `INSERT INTO audit_events
+            (id, task_id, type, occurred_at, attributes)
+           VALUES (?, ?, 'task.execution_replayed', ?, ?)`,
+        )
+        .run(
+          randomUUID(),
+          targetId,
+          timestamp,
+          JSON.stringify({
+            requestedBy,
+            actionId,
+            source: "mission-control",
+            agentInvoked: false,
+          }),
         );
       return;
     }
@@ -1687,6 +1834,10 @@ function controlActionSummary(
   switch (type) {
     case "task_cancel":
       return `Cancel task ${targetId}. Running effects may already have occurred.`;
+    case "task_retry":
+      return `Queue a fresh retry task for explicitly retry-safe task ${targetId}.`;
+    case "task_replay":
+      return `Replay stored execution evidence for task ${targetId} without invoking an agent.`;
     case "workflow_pause":
       return `Pause workflow ${targetId} after allowing running steps to drain.`;
     case "workflow_resume":
@@ -1709,6 +1860,9 @@ function toControlAction(row: ControlActionRow): ControlAction {
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     ...(row.confirmed_at === null ? {} : { confirmedAt: row.confirmed_at }),
+    ...(row.result_task_id === null
+      ? {}
+      : { resultTaskId: row.result_task_id }),
   };
 }
 

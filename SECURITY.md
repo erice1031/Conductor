@@ -26,6 +26,11 @@ exact confirmation phrase within five minutes. Do not weaken that two-phase gate
 or expose its bearer token over unencrypted HTTP. Remote access requires a later
 authenticated TLS design with explicit proxy trust and multi-user authorization.
 
+Mission Control retry requires both a terminal task and an explicit `retrySafe`
+marker. Confirmation only creates a new pending task with lineage; it does not
+execute the task. Replay is evidence-only: it requires a successful durable
+execution and must never invoke an agent or repeat an external effect.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

@@ -218,6 +218,8 @@ function routeId(pathname: string, prefix: string): string | undefined {
 function isControlActionType(value: unknown): value is ControlActionType {
   return (
     value === "task_cancel" ||
+    value === "task_retry" ||
+    value === "task_replay" ||
     value === "workflow_pause" ||
     value === "workflow_resume"
   );

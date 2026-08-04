@@ -275,7 +275,11 @@ export interface MissionControlQueryStore {
 }
 
 export type ControlActionType =
-  "task_cancel" | "workflow_pause" | "workflow_resume";
+  | "task_cancel"
+  | "task_retry"
+  | "task_replay"
+  | "workflow_pause"
+  | "workflow_resume";
 export type ControlActionStatus =
   "proposed" | "confirmed" | "expired" | "rejected";
 
@@ -289,6 +293,7 @@ export interface ControlAction {
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly confirmedAt?: string;
+  readonly resultTaskId?: TaskId;
 }
 
 export interface ControlActionProposal {

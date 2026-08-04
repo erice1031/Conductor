@@ -534,6 +534,83 @@ describe("SqliteStore", () => {
     );
     expect((await store.getWorkflow(workflow.id))?.status).toBe("running");
     expect(await store.scheduleReadySteps(workflow.id)).toHaveLength(1);
+
+    const failed = (
+      await store.create({
+        goal: "Retry safely",
+        capability: "planning",
+        metadata: { retrySafe: true },
+      })
+    ).task;
+    await store.updateStatus(failed.id, "failed");
+    const retry = await store.proposeControlAction(
+      "task_retry",
+      failed.id,
+      "operator",
+    );
+    const confirmedRetry = await store.confirmControlAction(
+      retry.action.id,
+      retry.confirmationPhrase,
+    );
+    expect(confirmedRetry.resultTaskId).toBeDefined();
+    expect(await store.get(confirmedRetry.resultTaskId!)).toMatchObject({
+      goal: failed.goal,
+      capability: failed.capability,
+      status: "pending",
+      metadata: expect.objectContaining({
+        retrySafe: true,
+        retryOfTaskId: failed.id,
+        retryRootTaskId: failed.id,
+        controlRetryAttempt: 1,
+      }),
+    });
+    expect(
+      (await store.list(failed.id)).some(
+        (event) => event.type === "task.retry_queued",
+      ),
+    ).toBe(true);
+
+    const unsafe = (
+      await store.create({ goal: "Unsafe retry", capability: "coding" })
+    ).task;
+    await store.updateStatus(unsafe.id, "failed");
+    await expect(
+      store.proposeControlAction("task_retry", unsafe.id, "operator"),
+    ).rejects.toThrow("not an explicitly retry-safe terminal task");
+
+    const succeeded = (
+      await store.create({
+        goal: "Replay evidence",
+        capability: "planning",
+      })
+    ).task;
+    await store.updateStatus(succeeded.id, "succeeded");
+    await store.save({
+      taskId: succeeded.id,
+      agentId: "planner",
+      output: { result: "stored" },
+      startedAt: "2026-08-04T12:00:00.000Z",
+      completedAt: "2026-08-04T12:00:01.000Z",
+    });
+    const replay = await store.proposeControlAction(
+      "task_replay",
+      succeeded.id,
+      "operator",
+    );
+    await store.confirmControlAction(
+      replay.action.id,
+      replay.confirmationPhrase,
+    );
+    expect(await store.getExecution(succeeded.id)).toMatchObject({
+      output: { result: "stored" },
+    });
+    expect(
+      (await store.list(succeeded.id)).some(
+        (event) =>
+          event.type === "task.execution_replayed" &&
+          event.attributes.agentInvoked === false,
+      ),
+    ).toBe(true);
     store.close();
   });
 });

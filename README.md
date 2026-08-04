@@ -270,15 +270,20 @@ invented into the inventory. Agent health reflects recorded execution outcomes:
 the latest failure marks an agent degraded, while a latest success or
 cancellation marks it healthy. It is not yet an active process-liveness probe.
 
-This release refuses non-loopback binds and exposes only `GET` routes. Mutation
-controls use a two-phase exact-action protocol: the first request creates a
-durable five-minute proposal, and the second must reproduce its exact
-confirmation phrase. Mission Control currently supports task cancellation plus
-workflow pause and resume. Pause stops new scheduling, returns unclaimed ready
-steps to pending, and allows already-running steps to drain. Cancellation of
-running work remains cooperative because effects may already have occurred.
-Retry, safe replay, remote TLS termination, and multi-user identity are later
-slices.
+This release refuses non-loopback binds. Mutation controls use a two-phase
+exact-action protocol: the first request creates a durable five-minute proposal,
+and the second must reproduce its exact confirmation phrase. Mission Control
+currently supports task cancellation plus workflow pause and resume. Pause stops
+new scheduling, returns unclaimed ready steps to pending, and allows
+already-running steps to drain. Cancellation of running work remains cooperative
+because effects may already have occurred.
+
+Retry is available only for failed or cancelled tasks explicitly marked
+`retrySafe`. Confirmation creates a fresh pending task with durable lineage; it
+does not invoke an agent automatically. Replay is available only for successful
+tasks with a durable execution record. It records that the stored result was
+re-presented without invoking an agent, creating a task, or repeating external
+effects. Remote TLS termination and multi-user identity remain later slices.
 
 ## Security
 

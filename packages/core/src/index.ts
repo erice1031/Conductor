@@ -725,6 +725,7 @@ export class EngineeringWorkflow {
       metadata: {
         sourceTaskId: builderTaskId,
         retryAttempt: attempt,
+        retrySafe: true,
         effects: ["read_builder_worktree", "produce_review"],
       },
     });

@@ -214,6 +214,14 @@ stopping condition. Resume restores scheduling. Task cancellation uses the same
 immediate-pending versus cooperative-in-flight semantics as the CLI and records
 its Mission Control requester in task audit history.
 
+Retry and replay are deliberately different operations. Retry is restricted to
+failed or cancelled tasks whose metadata explicitly sets `retrySafe`. A
+confirmed retry creates a new pending task and records its source task, root
+task, and retry attempt; it never invokes an agent within the control request.
+Replay is restricted to successful tasks with durable execution evidence. It
+adds an audit event that the stored result was re-presented and never creates a
+task or repeats the underlying effect.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

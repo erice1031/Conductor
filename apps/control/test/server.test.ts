@@ -147,4 +147,101 @@ describe("MissionControlServer", () => {
       await fetch(`${base}/api/tasks`, { method: "POST", headers }),
     ).toHaveProperty("status", 405);
   });
+
+  it("queues explicitly safe retries and replays only stored evidence", async () => {
+    const store = new SqliteStore(":memory:");
+    const failed = (
+      await store.create({
+        goal: "Retry inspection",
+        capability: "planning",
+        metadata: { retrySafe: true },
+      })
+    ).task;
+    await store.updateStatus(failed.id, "failed");
+    const succeeded = (
+      await store.create({
+        goal: "Replay inspection",
+        capability: "planning",
+      })
+    ).task;
+    await store.updateStatus(succeeded.id, "succeeded");
+    await store.save({
+      taskId: succeeded.id,
+      agentId: "planner",
+      output: { result: "durable evidence" },
+      startedAt: "2026-08-04T12:00:00.000Z",
+      completedAt: "2026-08-04T12:00:01.000Z",
+    });
+
+    const server = new MissionControlServer({ port: 0, token, store });
+    active = { server, store };
+    const address = await server.start();
+    const base = `http://${address.host}:${address.port}`;
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+
+    const retryProposalResponse = await fetch(`${base}/api/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "task_retry", targetId: failed.id }),
+    });
+    expect(retryProposalResponse.status).toBe(201);
+    const retryProposal = (await retryProposalResponse.json()) as {
+      action: { id: string };
+      confirmationPhrase: string;
+    };
+    const retryResponse = await fetch(
+      `${base}/api/actions/${retryProposal.action.id}/confirm`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          confirmationPhrase: retryProposal.confirmationPhrase,
+        }),
+      },
+    );
+    expect(retryResponse.status).toBe(200);
+    const retryAction = (await retryResponse.json()) as {
+      resultTaskId?: string;
+    };
+    expect(retryAction.resultTaskId).toBeDefined();
+    expect(await store.get(retryAction.resultTaskId!)).toMatchObject({
+      status: "pending",
+      metadata: expect.objectContaining({ retryOfTaskId: failed.id }),
+    });
+
+    const replayProposalResponse = await fetch(`${base}/api/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "task_replay", targetId: succeeded.id }),
+    });
+    expect(replayProposalResponse.status).toBe(201);
+    const replayProposal = (await replayProposalResponse.json()) as {
+      action: { id: string };
+      confirmationPhrase: string;
+    };
+    const replayResponse = await fetch(
+      `${base}/api/actions/${replayProposal.action.id}/confirm`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          confirmationPhrase: replayProposal.confirmationPhrase,
+        }),
+      },
+    );
+    expect(replayResponse.status).toBe(200);
+    expect(await store.getExecution(succeeded.id)).toMatchObject({
+      output: { result: "durable evidence" },
+    });
+    expect(
+      (await store.list(succeeded.id)).some(
+        (event) =>
+          event.type === "task.execution_replayed" &&
+          event.attributes.agentInvoked === false,
+      ),
+    ).toBe(true);
+  });
 });

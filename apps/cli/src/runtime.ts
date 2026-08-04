@@ -261,6 +261,17 @@ export async function runCommand(
                                       : memoryConflictsMode
                                         ? "memory_contradictions"
                                         : "planning";
+  const retrySafe = new Set([
+    "planning",
+    "code_review",
+    "workspace_list",
+    "workspace_inspect",
+    "task_list",
+    "task_show",
+    "workflow_show",
+    "memory_recall",
+    "memory_contradictions",
+  ]).has(capability);
   let response: Readonly<Record<string, unknown>>;
   if (cancelMode) {
     const cancellation = await conductor.cancelTask(
@@ -337,120 +348,125 @@ export async function runCommand(
           : rememberMode || decideMode
             ? "medium"
             : "low",
-      metadata: buildMode
-        ? { effects: ["create_detached_worktree", "write_workspace_files"] }
-        : reviewMode
-          ? {
-              sourceTaskId,
-              effects: ["read_builder_worktree", "produce_review"],
-            }
-          : inspectMode
+      metadata: {
+        ...(retrySafe ? { retrySafe: true } : {}),
+        ...(buildMode
+          ? { effects: ["create_detached_worktree", "write_workspace_files"] }
+          : reviewMode
             ? {
-                sourceTaskId: workspaceTaskId,
-                effects: ["read_workspace_diff"],
+                sourceTaskId,
+                effects: ["read_builder_worktree", "produce_review"],
               }
-            : tasksMode
+            : inspectMode
               ? {
-                  limit: parsed.limit,
-                  effects: ["read_task_history"],
+                  sourceTaskId: workspaceTaskId,
+                  effects: ["read_workspace_diff"],
                 }
-              : showMode
+              : tasksMode
                 ? {
-                    targetTaskId: queryTaskId,
-                    effects: ["read_task_details"],
+                    limit: parsed.limit,
+                    effects: ["read_task_history"],
                   }
-                : workflowShowMode
+                : showMode
                   ? {
-                      workflowId: queryWorkflowId,
-                      effects: ["read_workflow_graph"],
+                      targetTaskId: queryTaskId,
+                      effects: ["read_task_details"],
                     }
-                  : workflowReconcileMode
+                  : workflowShowMode
                     ? {
-                        workflowId: reconcileWorkflowId,
-                        ...(parsed.asOf === undefined
-                          ? {}
-                          : { asOf: parsed.asOf }),
-                        effects: ["fail_stale_workflow_leases"],
+                        workflowId: queryWorkflowId,
+                        effects: ["read_workflow_graph"],
                       }
-                    : acceptMode
+                    : workflowReconcileMode
                       ? {
-                          sourceTaskId: workspaceTaskId,
-                          branch,
-                          effects: [
-                            "create_branch",
-                            "attach_worktree_to_branch",
-                          ],
+                          workflowId: reconcileWorkflowId,
+                          ...(parsed.asOf === undefined
+                            ? {}
+                            : { asOf: parsed.asOf }),
+                          effects: ["fail_stale_workflow_leases"],
                         }
-                      : discardMode
+                      : acceptMode
                         ? {
                             sourceTaskId: workspaceTaskId,
+                            branch,
                             effects: [
-                              "force_remove_worktree",
-                              "delete_uncommitted_changes",
+                              "create_branch",
+                              "attach_worktree_to_branch",
                             ],
                           }
-                        : proposePrMode
+                        : discardMode
                           ? {
-                              builderTaskId: parsed.taskId,
-                              baseBranch: parsed.baseBranch,
-                              title: parsed.title,
+                              sourceTaskId: workspaceTaskId,
                               effects: [
-                                "approve_exact_draft_pr_proposal",
-                                "no_publication",
+                                "force_remove_worktree",
+                                "delete_uncommitted_changes",
                               ],
                             }
-                          : rememberMode
+                          : proposePrMode
                             ? {
-                                source: parsed.source,
-                                contentSha256: memoryContentSha256,
-                                ...(parsed.expiresAt === undefined
-                                  ? {}
-                                  : { expiresAt: parsed.expiresAt }),
-                                effects: ["persist_shared_memory"],
+                                builderTaskId: parsed.taskId,
+                                baseBranch: parsed.baseBranch,
+                                title: parsed.title,
+                                effects: [
+                                  "approve_exact_draft_pr_proposal",
+                                  "no_publication",
+                                ],
                               }
-                            : decideMode
+                            : rememberMode
                               ? {
-                                  source: "operator-approved-decision",
-                                  sourceUri: parsed.sourceUri,
+                                  source: parsed.source,
                                   contentSha256: memoryContentSha256,
-                                  effects: ["persist_approved_decision"],
+                                  ...(parsed.expiresAt === undefined
+                                    ? {}
+                                    : { expiresAt: parsed.expiresAt }),
+                                  effects: ["persist_shared_memory"],
                                 }
-                              : recallMode
+                              : decideMode
                                 ? {
-                                    query: parsed.query,
-                                    limit: 10,
-                                    effects: ["read_shared_memory"],
+                                    source: "operator-approved-decision",
+                                    sourceUri: parsed.sourceUri,
+                                    contentSha256: memoryContentSha256,
+                                    effects: ["persist_approved_decision"],
                                   }
-                                : redactMemoryMode
+                                : recallMode
                                   ? {
-                                      entryId: parsed.entryId,
-                                      reason: parsed.reason,
-                                      effects: [
-                                        "irreversibly_replace_memory_content",
-                                      ],
+                                      query: parsed.query,
+                                      limit: 10,
+                                      effects: ["read_shared_memory"],
                                     }
-                                  : deleteMemoryMode
+                                  : redactMemoryMode
                                     ? {
                                         entryId: parsed.entryId,
                                         reason: parsed.reason,
-                                        effects: ["permanently_delete_memory"],
+                                        effects: [
+                                          "irreversibly_replace_memory_content",
+                                        ],
                                       }
-                                    : pruneMemoryMode
+                                    : deleteMemoryMode
                                       ? {
-                                          ...(parsed.asOf === undefined
-                                            ? {}
-                                            : { asOf: parsed.asOf }),
+                                          entryId: parsed.entryId,
+                                          reason: parsed.reason,
                                           effects: [
-                                            "permanently_delete_expired_memory",
+                                            "permanently_delete_memory",
                                           ],
                                         }
-                                      : memoryConflictsMode
+                                      : pruneMemoryMode
                                         ? {
+                                            ...(parsed.asOf === undefined
+                                              ? {}
+                                              : { asOf: parsed.asOf }),
                                             effects: [
-                                              "read_memory_contradiction_candidates",
+                                              "permanently_delete_expired_memory",
                                             ],
                                           }
-                                        : {},
+                                        : memoryConflictsMode
+                                          ? {
+                                              effects: [
+                                                "read_memory_contradiction_candidates",
+                                              ],
+                                            }
+                                          : {}),
+      },
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };
