@@ -58,6 +58,11 @@
         "priority": 100
       },
       {
+        "capability": "workflow_show",
+        "agentId": "workflow-query",
+        "priority": 100
+      },
+      {
         "capability": "draft_pr_proposal",
         "agentId": "draft-pr-proposal",
         "priority": 100

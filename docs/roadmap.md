@@ -66,7 +66,7 @@ transactional task state remains independent.
 
 ## Milestone 4 — Multi-agent workflows
 
-- Add a durable workflow graph and dependency scheduling.
+- [x] Add a durable workflow graph and dependency scheduling.
 - Support parallel read-only steps and controlled write serialization.
 - Add reconciliation and reviewer loops with bounded retries.
 - Add budgets at task, workflow, agent, and provider levels.

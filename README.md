@@ -208,6 +208,16 @@ with source citations. Ordinary knowledge is excluded, the original goal is not
 rewritten, and the execution result lists the memory IDs supplied to the
 planner.
 
+Engineering `run` tasks persist their build and review nodes plus dependency
+before execution. The command output includes the workflow ID:
+
+```bash
+npm run conductor -- workflow <workflow-id>
+```
+
+This shows each durable step, task ID, status, and dependency. In-flight lease
+recovery is intentionally deferred to the reconciliation milestone.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

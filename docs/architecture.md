@@ -130,6 +130,20 @@ Denial or builder failure terminates before review. Review failure preserves the
 builder worktree for diagnosis. Accept and discard remain separate tasks and are
 never invoked automatically.
 
+## Durable workflow graph
+
+Workflows persist their complete step set and dependency edges before execution.
+Graph creation rejects cycles, unknown dependencies, self-dependencies,
+duplicate step keys, and reuse of one task across multiple steps. The scheduler
+materializes only dependency-ready steps, and independent roots may become ready
+together.
+
+Step status advances separately from task status so operators can distinguish
+dependency blocking from agent execution. The build-review workflow records
+`build -> review` durably and exposes it with
+`conductor workflow <workflow-id>`. Leases and reconciliation for processes that
+stop while a step is running are a later slice.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

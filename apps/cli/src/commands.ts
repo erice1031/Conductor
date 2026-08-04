@@ -12,6 +12,7 @@ export type CliCommand =
       | { readonly kind: "workspaces" }
       | { readonly kind: "tasks"; readonly limit: number }
       | { readonly kind: "show"; readonly taskId: string }
+      | { readonly kind: "workflow"; readonly workflowId: string }
       | { readonly kind: "cancel"; readonly taskId: string }
       | { readonly kind: "inspect"; readonly taskId: string }
       | {
@@ -123,6 +124,12 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
       return {
         kind: "show",
         taskId: requireSingle(values, "show requires one task ID."),
+        ...options,
+      };
+    case "workflow":
+      return {
+        kind: "workflow",
+        workflowId: requireSingle(values, "workflow requires one workflow ID."),
         ...options,
       };
     case "cancel":
@@ -306,6 +313,7 @@ Usage:
   conductor review <task-id>            Review uncommitted builder changes
   conductor tasks [limit]               List recent durable tasks
   conductor show <task-id>              Show task, execution, and audit details
+  conductor workflow <workflow-id>      Show durable workflow graph and steps
   conductor cancel <task-id>            Cancel or request cancellation
   conductor workspaces                  List managed builder workspaces
   conductor inspect <task-id>           Inspect workspace status

@@ -37,6 +37,57 @@ export interface TaskCreation {
   readonly created: boolean;
 }
 
+export type WorkflowStatus =
+  "pending" | "running" | "succeeded" | "failed" | "cancelled";
+export type WorkflowStepStatus =
+  "pending" | "ready" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface WorkflowStep {
+  readonly key: string;
+  readonly taskId: TaskId;
+  readonly status: WorkflowStepStatus;
+  readonly dependsOn: readonly string[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface WorkflowGraph {
+  readonly id: string;
+  readonly idempotencyKey?: string;
+  readonly name: string;
+  readonly status: WorkflowStatus;
+  readonly steps: readonly WorkflowStep[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+export interface NewWorkflowGraph {
+  readonly idempotencyKey?: string;
+  readonly name: string;
+  readonly steps: readonly {
+    readonly key: string;
+    readonly taskId: TaskId;
+    readonly dependsOn?: readonly string[];
+  }[];
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface WorkflowStore {
+  createWorkflow(input: NewWorkflowGraph): Promise<WorkflowGraph>;
+  getWorkflow(id: string): Promise<WorkflowGraph | undefined>;
+  scheduleReadySteps(
+    workflowId: string,
+    limit?: number,
+  ): Promise<readonly WorkflowStep[]>;
+  transitionWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    from: readonly WorkflowStepStatus[],
+    to: WorkflowStepStatus,
+  ): Promise<WorkflowGraph>;
+}
+
 export interface TaskExecution {
   readonly taskId: TaskId;
   readonly agentId: AgentId;

@@ -6,11 +6,18 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     const workflow = asRecord(root.workflow);
     const builderTask = asRecord(workflow.builderTask);
     const review = asRecord(workflow.reviewExecution);
+    const graph = asRecord(workflow.workflow);
     const evidence = asRecord(root.evidence);
     const id = stringValue(builderTask.id);
     return [
       "Build and review complete.",
       `Workspace: ${id}`,
+      ...(Object.keys(graph).length === 0
+        ? []
+        : [
+            `Workflow: ${stringValue(graph.id)}`,
+            `Workflow status: ${stringValue(graph.status)}`,
+          ]),
       "",
       "Review:",
       outputText(review.output),
@@ -128,6 +135,22 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       );
     }
     return lines.join("\n");
+  }
+  if (command.kind === "workflow") {
+    const workflow = asRecord(result.output);
+    const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
+    return [
+      `Workflow: ${stringValue(workflow.id)}`,
+      `Name: ${stringValue(workflow.name)}`,
+      `Status: ${stringValue(workflow.status)}`,
+      ...steps.map((item) => {
+        const step = asRecord(item);
+        const dependencies = Array.isArray(step.dependsOn)
+          ? step.dependsOn.join(",")
+          : "";
+        return `${stringValue(step.status)}  ${stringValue(step.key)}  task=${stringValue(step.taskId)}  depends=${dependencies || "-"}`;
+      }),
+    ].join("\n");
   }
   if (command.kind === "inspect") {
     const output = asRecord(result.output);

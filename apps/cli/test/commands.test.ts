@@ -188,8 +188,16 @@ describe("parseCommand", () => {
       taskId: "task-1",
       json: false,
     });
+    expect(parseCommand(["workflow", "workflow-1"])).toEqual({
+      kind: "workflow",
+      workflowId: "workflow-1",
+      json: false,
+    });
     expect(() => parseCommand(["tasks", "201"])).toThrow(
       "tasks limit must be an integer between 1 and 200",
+    );
+    expect(() => parseCommand(["workflow"])).toThrow(
+      "workflow requires one workflow ID",
     );
   });
 });
@@ -461,5 +469,38 @@ describe("renderHuman", () => {
     expect(details).toContain("Latency: 1000 ms");
     expect(details).toContain("Tokens: 15 total (10 input, 5 output)");
     expect(details).toContain("Estimated cost: unavailable");
+  });
+
+  it("renders durable workflow dependencies", () => {
+    const rendered = renderHuman(
+      { kind: "workflow", workflowId: "workflow-1", json: false },
+      {
+        result: {
+          output: {
+            id: "workflow-1",
+            name: "engineering-build-review",
+            status: "running",
+            steps: [
+              {
+                key: "build",
+                taskId: "task-1",
+                status: "succeeded",
+                dependsOn: [],
+              },
+              {
+                key: "review",
+                taskId: "task-2",
+                status: "ready",
+                dependsOn: ["build"],
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(rendered).toContain("Workflow: workflow-1");
+    expect(rendered).toContain("succeeded  build");
+    expect(rendered).toContain("ready  review");
+    expect(rendered).toContain("depends=build");
   });
 });

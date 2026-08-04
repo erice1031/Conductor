@@ -29,6 +29,7 @@ export * from "./sqlite.js";
 export * from "./sqlite-memory.js";
 export * from "./task-query-agent.js";
 export * from "./workspace-agent.js";
+export * from "./workflow-query-agent.js";
 
 export class InMemoryTaskStore implements TaskStore {
   readonly #tasks = new Map<string, Task>();

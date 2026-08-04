@@ -126,4 +126,112 @@ describe("SqliteStore", () => {
     );
     reopened.close();
   });
+
+  it("persists acyclic workflow graphs and schedules dependency-ready steps", async () => {
+    const path = join(
+      mkdtempSync(join(tmpdir(), "conductor-workflow-")),
+      "state.sqlite",
+    );
+    const store = new SqliteStore(path);
+    const research = (
+      await store.create({ goal: "Research", capability: "research" })
+    ).task;
+    const security = (
+      await store.create({ goal: "Review security", capability: "security" })
+    ).task;
+    const build = (await store.create({ goal: "Build", capability: "coding" }))
+      .task;
+    const workflow = await store.createWorkflow({
+      idempotencyKey: "workflow:1",
+      name: "research-security-build",
+      steps: [
+        { key: "research", taskId: research.id },
+        { key: "security", taskId: security.id },
+        {
+          key: "build",
+          taskId: build.id,
+          dependsOn: ["research", "security"],
+        },
+      ],
+      metadata: { owner: "operator" },
+    });
+
+    expect(
+      (await store.scheduleReadySteps(workflow.id)).map((step) => step.key),
+    ).toEqual(["research", "security"]);
+    expect(await store.scheduleReadySteps(workflow.id)).toEqual([]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "research",
+      ["ready"],
+      "running",
+    );
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "research",
+      ["running"],
+      "succeeded",
+    );
+    expect(await store.scheduleReadySteps(workflow.id)).toEqual([]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "security",
+      ["ready"],
+      "running",
+    );
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "security",
+      ["running"],
+      "succeeded",
+    );
+    expect(
+      (await store.scheduleReadySteps(workflow.id)).map((step) => step.key),
+    ).toEqual(["build"]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "build",
+      ["ready"],
+      "running",
+    );
+    const completed = await store.transitionWorkflowStep(
+      workflow.id,
+      "build",
+      ["running"],
+      "succeeded",
+    );
+    expect(completed.status).toBe("succeeded");
+    expect(
+      (
+        await store.createWorkflow({
+          idempotencyKey: "workflow:1",
+          name: "research-security-build",
+          steps: [
+            { key: "research", taskId: research.id },
+            { key: "security", taskId: security.id },
+            {
+              key: "build",
+              taskId: build.id,
+              dependsOn: ["research", "security"],
+            },
+          ],
+          metadata: { owner: "operator" },
+        })
+      ).id,
+    ).toBe(workflow.id);
+    store.close();
+
+    const reopened = new SqliteStore(path);
+    expect((await reopened.getWorkflow(workflow.id))?.status).toBe("succeeded");
+    await expect(
+      reopened.createWorkflow({
+        name: "cycle",
+        steps: [
+          { key: "a", taskId: research.id, dependsOn: ["b"] },
+          { key: "b", taskId: security.id, dependsOn: ["a"] },
+        ],
+      }),
+    ).rejects.toThrow("contains a cycle");
+    reopened.close();
+  });
 });

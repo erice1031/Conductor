@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DenyByDefaultApprovalProvider,
   DeterministicTaskRouter,
   InMemoryTaskStore,
+  SqliteStore,
 } from "../../adapters/src/index.js";
 import type {
   Agent,
@@ -391,6 +395,58 @@ describe("EngineeringWorkflow", () => {
     expect(replay.reviewTask.id).toBe(result.reviewTask.id);
     expect(builderExecute).toHaveBeenCalledOnce();
     expect(reviewerExecute).toHaveBeenCalledOnce();
+  });
+
+  it("persists the build-review graph before dependency execution", async () => {
+    const store = new SqliteStore(
+      join(mkdtempSync(join(tmpdir(), "conductor-graph-")), "state.sqlite"),
+    );
+    const builderExecute = vi.fn(async () => ({ workspace: "task" }));
+    const reviewerExecute = vi.fn(async () => ({ findings: [] }));
+    const conductor = new Conductor({
+      agents: [
+        {
+          descriptor: {
+            id: "builder",
+            name: "Builder",
+            capabilities: ["coding"],
+            providerId: "test",
+          },
+          execute: builderExecute,
+        },
+        {
+          descriptor: {
+            id: "reviewer",
+            name: "Reviewer",
+            capabilities: ["code_review"],
+            providerId: "test",
+          },
+          execute: reviewerExecute,
+        },
+      ],
+      approvals: approval,
+      router: new DeterministicTaskRouter([
+        { capability: "coding", agentId: "builder", priority: 100 },
+        { capability: "code_review", agentId: "reviewer", priority: 100 },
+      ]),
+      tasks: store,
+      executions: store,
+    });
+
+    const runner = new EngineeringWorkflow(conductor, store);
+    const result = await runner.run("Durable graph", "durable-graph");
+    const replay = await runner.run("Durable graph", "durable-graph");
+
+    expect(result.workflow?.status).toBe("succeeded");
+    expect(result.workflow?.steps.map((step) => step.key)).toEqual([
+      "build",
+      "review",
+    ]);
+    expect(result.workflow?.steps[1]?.dependsOn).toEqual(["build"]);
+    expect(replay.workflow?.id).toBe(result.workflow?.id);
+    expect(builderExecute).toHaveBeenCalledOnce();
+    expect(reviewerExecute).toHaveBeenCalledOnce();
+    store.close();
   });
 
   it("does not create a review when build approval is denied", async () => {

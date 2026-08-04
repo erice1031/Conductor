@@ -13,6 +13,8 @@ import type {
   TaskStore,
   TraceSpan,
   TraceStore,
+  WorkflowGraph,
+  WorkflowStore,
 } from "@conductor/contracts";
 
 export interface ConductorDependencies {
@@ -453,6 +455,7 @@ function asModelResult(value: unknown): ModelResult | undefined {
 }
 
 export interface EngineeringWorkflowResult {
+  readonly workflow?: WorkflowGraph;
   readonly builderTask: Task;
   readonly builderExecution: TaskExecution;
   readonly reviewTask: Task;
@@ -461,9 +464,11 @@ export interface EngineeringWorkflowResult {
 
 export class EngineeringWorkflow {
   readonly #conductor: Conductor;
+  readonly #workflows: WorkflowStore | undefined;
 
-  constructor(conductor: Conductor) {
+  constructor(conductor: Conductor, workflows?: WorkflowStore) {
     this.#conductor = conductor;
+    this.#workflows = workflows;
   }
 
   async run(
@@ -481,7 +486,6 @@ export class EngineeringWorkflow {
         effects: ["create_detached_worktree", "write_workspace_files"],
       },
     });
-    const builderExecution = await this.#conductor.execute(builderTask.id);
     const reviewTask = await this.#conductor.createTask({
       ...(idempotencyKey === undefined
         ? {}
@@ -494,12 +498,101 @@ export class EngineeringWorkflow {
         effects: ["read_builder_worktree", "produce_review"],
       },
     });
-    const reviewExecution = await this.#conductor.execute(reviewTask.id);
+    const workflow =
+      this.#workflows === undefined
+        ? undefined
+        : await this.#workflows.createWorkflow({
+            ...(idempotencyKey === undefined
+              ? {}
+              : { idempotencyKey: `${idempotencyKey}:workflow` }),
+            name: "engineering-build-review",
+            steps: [
+              { key: "build", taskId: builderTask.id },
+              {
+                key: "review",
+                taskId: reviewTask.id,
+                dependsOn: ["build"],
+              },
+            ],
+            metadata: { goal },
+          });
+    const builderExecution = await this.#executeStep(
+      workflow,
+      "build",
+      builderTask.id,
+    );
+    const reviewExecution = await this.#executeStep(
+      workflow,
+      "review",
+      reviewTask.id,
+    );
+    const completedWorkflow =
+      workflow === undefined || this.#workflows === undefined
+        ? undefined
+        : await this.#workflows.getWorkflow(workflow.id);
+    if (workflow !== undefined && completedWorkflow === undefined) {
+      throw new Error(`Workflow disappeared after execution: ${workflow.id}`);
+    }
     return {
+      ...(completedWorkflow === undefined
+        ? {}
+        : { workflow: completedWorkflow }),
       builderTask,
       builderExecution,
       reviewTask,
       reviewExecution,
     };
+  }
+
+  async #executeStep(
+    workflow: WorkflowGraph | undefined,
+    stepKey: string,
+    taskId: string,
+  ): Promise<TaskExecution> {
+    if (workflow === undefined || this.#workflows === undefined) {
+      return await this.#conductor.execute(taskId);
+    }
+    let current = await this.#workflows.getWorkflow(workflow.id);
+    let step = current?.steps.find((candidate) => candidate.key === stepKey);
+    if (step === undefined) {
+      throw new Error(`Workflow step disappeared: ${workflow.id}/${stepKey}`);
+    }
+    if (step.status === "succeeded") {
+      return await this.#conductor.execute(taskId);
+    }
+    if (step.status === "pending") {
+      await this.#workflows.scheduleReadySteps(workflow.id);
+      current = await this.#workflows.getWorkflow(workflow.id);
+      step = current?.steps.find((candidate) => candidate.key === stepKey);
+    }
+    if (step?.status !== "ready") {
+      throw new Error(
+        `Workflow step ${workflow.id}/${stepKey} is not dependency-ready.`,
+      );
+    }
+    await this.#workflows.transitionWorkflowStep(
+      workflow.id,
+      stepKey,
+      ["ready"],
+      "running",
+    );
+    try {
+      const execution = await this.#conductor.execute(taskId);
+      await this.#workflows.transitionWorkflowStep(
+        workflow.id,
+        stepKey,
+        ["running"],
+        "succeeded",
+      );
+      return execution;
+    } catch (error) {
+      await this.#workflows.transitionWorkflowStep(
+        workflow.id,
+        stepKey,
+        ["running"],
+        "failed",
+      );
+      throw error;
+    }
   }
 }

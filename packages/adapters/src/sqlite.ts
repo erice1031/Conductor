@@ -19,6 +19,12 @@ import type {
   TraceSpan,
   TraceStatus,
   TraceStore,
+  WorkflowGraph,
+  WorkflowStatus,
+  WorkflowStep,
+  WorkflowStepStatus,
+  WorkflowStore,
+  NewWorkflowGraph,
 } from "@conductor/contracts";
 
 interface TaskRow {
@@ -78,6 +84,25 @@ interface MetricsRow {
   error: string | null;
 }
 
+interface WorkflowRow {
+  id: string;
+  idempotency_key: string | null;
+  name: string;
+  status: WorkflowStatus;
+  created_at: string;
+  updated_at: string;
+  metadata: string;
+}
+
+interface WorkflowStepRow {
+  workflow_id: string;
+  key: string;
+  task_id: string;
+  status: WorkflowStepStatus;
+  created_at: string;
+  updated_at: string;
+}
+
 export class SqliteStore
   implements
     TaskStore,
@@ -85,7 +110,8 @@ export class SqliteStore
     ExecutionStore,
     TaskQueryStore,
     TraceStore,
-    ExecutionMetricsStore
+    ExecutionMetricsStore,
+    WorkflowStore
 {
   readonly #database: DatabaseSync;
   readonly #now: () => Date;
@@ -378,6 +404,198 @@ export class SqliteStore
     };
   }
 
+  async createWorkflow(input: NewWorkflowGraph): Promise<WorkflowGraph> {
+    validateWorkflow(input);
+    if (input.idempotencyKey !== undefined) {
+      const existing = this.#database
+        .prepare("SELECT id FROM workflows WHERE idempotency_key = ?")
+        .get(input.idempotencyKey) as { id: string } | undefined;
+      if (existing !== undefined) {
+        const workflow = await this.getWorkflow(existing.id);
+        if (workflow === undefined) {
+          throw new Error("Workflow disappeared during idempotent lookup.");
+        }
+        assertMatchingWorkflow(workflow, input);
+        return workflow;
+      }
+    }
+    const id = randomUUID();
+    const timestamp = this.#now().toISOString();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      this.#database
+        .prepare(
+          `INSERT INTO workflows
+            (id, idempotency_key, name, status, created_at, updated_at, metadata)
+           VALUES (?, ?, ?, 'pending', ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.idempotencyKey ?? null,
+          input.name,
+          timestamp,
+          timestamp,
+          JSON.stringify(input.metadata ?? {}),
+        );
+      const insertStep = this.#database.prepare(
+        `INSERT INTO workflow_steps
+          (workflow_id, key, task_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, 'pending', ?, ?)`,
+      );
+      const insertDependency = this.#database.prepare(
+        `INSERT INTO workflow_dependencies
+          (workflow_id, step_key, depends_on_key)
+         VALUES (?, ?, ?)`,
+      );
+      for (const step of input.steps) {
+        insertStep.run(id, step.key, step.taskId, timestamp, timestamp);
+      }
+      for (const step of input.steps) {
+        for (const dependency of step.dependsOn ?? []) {
+          insertDependency.run(id, step.key, dependency);
+        }
+      }
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.getWorkflow(id))!;
+  }
+
+  async getWorkflow(id: string): Promise<WorkflowGraph | undefined> {
+    const workflow = this.#database
+      .prepare("SELECT * FROM workflows WHERE id = ?")
+      .get(id) as WorkflowRow | undefined;
+    if (workflow === undefined) return undefined;
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM workflow_steps
+         WHERE workflow_id = ? ORDER BY rowid`,
+      )
+      .all(id) as unknown as WorkflowStepRow[];
+    const dependencyStatement = this.#database.prepare(
+      `SELECT depends_on_key FROM workflow_dependencies
+       WHERE workflow_id = ? AND step_key = ? ORDER BY rowid`,
+    );
+    const steps = rows.map((row): WorkflowStep => ({
+      key: row.key,
+      taskId: row.task_id,
+      status: row.status,
+      dependsOn: (
+        dependencyStatement.all(id, row.key) as unknown as {
+          depends_on_key: string;
+        }[]
+      ).map((dependency) => dependency.depends_on_key),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+    return {
+      id: workflow.id,
+      ...(workflow.idempotency_key === null
+        ? {}
+        : { idempotencyKey: workflow.idempotency_key }),
+      name: workflow.name,
+      status: workflow.status,
+      steps,
+      createdAt: workflow.created_at,
+      updatedAt: workflow.updated_at,
+      metadata: JSON.parse(workflow.metadata) as Record<string, unknown>,
+    };
+  }
+
+  async scheduleReadySteps(
+    workflowId: string,
+    limit = 20,
+  ): Promise<readonly WorkflowStep[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error("Workflow scheduling limit must be between 1 and 100.");
+    }
+    if ((await this.getWorkflow(workflowId)) === undefined) {
+      throw new Error(`Workflow not found: ${workflowId}`);
+    }
+    const timestamp = this.#now().toISOString();
+    const update = this.#database.prepare(
+      `UPDATE workflow_steps SET status = 'ready', updated_at = ?
+       WHERE workflow_id = ? AND key = ? AND status = 'pending'`,
+    );
+    let rows: { key: string }[] = [];
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      rows = this.#database
+        .prepare(
+          `SELECT candidate.key
+           FROM workflow_steps candidate
+           WHERE candidate.workflow_id = ?
+             AND candidate.status = 'pending'
+             AND NOT EXISTS (
+               SELECT 1
+               FROM workflow_dependencies dependency
+               JOIN workflow_steps prerequisite
+                 ON prerequisite.workflow_id = dependency.workflow_id
+                AND prerequisite.key = dependency.depends_on_key
+               WHERE dependency.workflow_id = candidate.workflow_id
+                 AND dependency.step_key = candidate.key
+                 AND prerequisite.status != 'succeeded'
+             )
+           ORDER BY candidate.rowid
+           LIMIT ?`,
+        )
+        .all(workflowId, limit) as unknown as { key: string }[];
+      for (const row of rows) update.run(timestamp, workflowId, row.key);
+      if (rows.length > 0) {
+        this.#database
+          .prepare(
+            `UPDATE workflows SET status = 'running', updated_at = ?
+             WHERE id = ? AND status = 'pending'`,
+          )
+          .run(timestamp, workflowId);
+      }
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    const workflow = await this.getWorkflow(workflowId);
+    return workflow!.steps.filter((step) =>
+      rows.some((row) => row.key === step.key),
+    );
+  }
+
+  async transitionWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    from: readonly WorkflowStepStatus[],
+    to: WorkflowStepStatus,
+  ): Promise<WorkflowGraph> {
+    if (from.length === 0) {
+      throw new Error("A workflow step source status is required.");
+    }
+    const placeholders = from.map(() => "?").join(", ");
+    const timestamp = this.#now().toISOString();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.#database
+        .prepare(
+          `UPDATE workflow_steps SET status = ?, updated_at = ?
+           WHERE workflow_id = ? AND key = ?
+             AND status IN (${placeholders})`,
+        )
+        .run(to, timestamp, workflowId, stepKey, ...from);
+      if (result.changes !== 1) {
+        throw new Error(
+          `Workflow step ${workflowId}/${stepKey} cannot transition to '${to}'.`,
+        );
+      }
+      this.#updateWorkflowStatus(workflowId, timestamp);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.getWorkflow(workflowId))!;
+  }
+
   async startSpan(input: {
     readonly taskId: string;
     readonly name: string;
@@ -533,7 +751,70 @@ export class SqliteStore
       );
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (4, datetime('now'));
+      CREATE TABLE IF NOT EXISTS workflows (
+        id TEXT PRIMARY KEY,
+        idempotency_key TEXT,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        metadata TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS workflows_idempotency_key
+        ON workflows(idempotency_key) WHERE idempotency_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS workflow_steps (
+        workflow_id TEXT NOT NULL REFERENCES workflows(id),
+        key TEXT NOT NULL,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (workflow_id, key),
+        UNIQUE (workflow_id, task_id)
+      );
+      CREATE TABLE IF NOT EXISTS workflow_dependencies (
+        workflow_id TEXT NOT NULL,
+        step_key TEXT NOT NULL,
+        depends_on_key TEXT NOT NULL,
+        PRIMARY KEY (workflow_id, step_key, depends_on_key),
+        FOREIGN KEY (workflow_id, step_key)
+          REFERENCES workflow_steps(workflow_id, key),
+        FOREIGN KEY (workflow_id, depends_on_key)
+          REFERENCES workflow_steps(workflow_id, key)
+      );
+      CREATE INDEX IF NOT EXISTS workflow_steps_status
+        ON workflow_steps(workflow_id, status);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (5, datetime('now'));
     `);
+  }
+
+  #updateWorkflowStatus(workflowId: string, timestamp: string): void {
+    const statuses = this.#database
+      .prepare(
+        `SELECT status, COUNT(*) AS count FROM workflow_steps
+         WHERE workflow_id = ? GROUP BY status`,
+      )
+      .all(workflowId) as unknown as {
+      status: WorkflowStepStatus;
+      count: number;
+    }[];
+    const counts = new Map(statuses.map((row) => [row.status, row.count]));
+    const total = statuses.reduce((sum, row) => sum + row.count, 0);
+    const status: WorkflowStatus =
+      (counts.get("failed") ?? 0) > 0
+        ? "failed"
+        : total > 0 && (counts.get("succeeded") ?? 0) === total
+          ? "succeeded"
+          : (counts.get("cancelled") ?? 0) > 0 &&
+              (counts.get("pending") ?? 0) === 0 &&
+              (counts.get("ready") ?? 0) === 0 &&
+              (counts.get("running") ?? 0) === 0
+            ? "cancelled"
+            : "running";
+    this.#database
+      .prepare("UPDATE workflows SET status = ?, updated_at = ? WHERE id = ?")
+      .run(status, timestamp, workflowId);
   }
 
   #toTask(row: TaskRow): Task {
@@ -579,5 +860,82 @@ export class SqliteStore
       status: row.status,
       attributes: JSON.parse(row.attributes) as Record<string, unknown>,
     };
+  }
+}
+
+function validateWorkflow(input: NewWorkflowGraph): void {
+  if (input.name.trim().length === 0) {
+    throw new Error("A workflow name is required.");
+  }
+  if (input.steps.length === 0) {
+    throw new Error("A workflow requires at least one step.");
+  }
+  const keys = new Set(input.steps.map((step) => step.key));
+  if (
+    keys.size !== input.steps.length ||
+    input.steps.some(
+      (step) => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(step.key),
+    )
+  ) {
+    throw new Error("Workflow step keys must be unique safe identifiers.");
+  }
+  const taskIds = new Set(input.steps.map((step) => step.taskId));
+  if (taskIds.size !== input.steps.length) {
+    throw new Error("Workflow steps must reference unique tasks.");
+  }
+  for (const step of input.steps) {
+    for (const dependency of step.dependsOn ?? []) {
+      if (!keys.has(dependency)) {
+        throw new Error(
+          `Workflow step '${step.key}' has unknown dependency '${dependency}'.`,
+        );
+      }
+      if (dependency === step.key) {
+        throw new Error(`Workflow step '${step.key}' cannot depend on itself.`);
+      }
+    }
+  }
+  const dependencies = new Map(
+    input.steps.map((step) => [step.key, step.dependsOn ?? []]),
+  );
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const visit = (key: string): void => {
+    if (visiting.has(key)) throw new Error("Workflow graph contains a cycle.");
+    if (visited.has(key)) return;
+    visiting.add(key);
+    for (const dependency of dependencies.get(key) ?? []) visit(dependency);
+    visiting.delete(key);
+    visited.add(key);
+  };
+  for (const key of keys) visit(key);
+}
+
+function assertMatchingWorkflow(
+  workflow: WorkflowGraph,
+  input: NewWorkflowGraph,
+): void {
+  const actual = {
+    name: workflow.name,
+    steps: workflow.steps.map((step) => ({
+      key: step.key,
+      taskId: step.taskId,
+      dependsOn: step.dependsOn,
+    })),
+    metadata: workflow.metadata,
+  };
+  const expected = {
+    name: input.name,
+    steps: input.steps.map((step) => ({
+      key: step.key,
+      taskId: step.taskId,
+      dependsOn: step.dependsOn ?? [],
+    })),
+    metadata: input.metadata ?? {},
+  };
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(
+      `Idempotency key '${String(input.idempotencyKey)}' is already bound to a different workflow.`,
+    );
   }
 }
