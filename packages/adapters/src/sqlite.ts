@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AuditEvent,
   AuditStore,
+  AgentHealth,
+  ArtifactRecord,
+  ArtifactRegistry,
   BudgetCharge,
   BudgetScope,
   BudgetStore,
@@ -12,6 +15,8 @@ import type {
   ExecutionMetrics,
   ExecutionMetricsStore,
   NewTask,
+  MissionControlQueryStore,
+  RegisteredArtifact,
   Task,
   TaskCreation,
   TaskDetails,
@@ -124,6 +129,8 @@ export class SqliteStore
     TraceStore,
     ExecutionMetricsStore,
     BudgetStore,
+    ArtifactRegistry,
+    MissionControlQueryStore,
     WorkflowStore
 {
   readonly #database: DatabaseSync;
@@ -329,6 +336,19 @@ export class SqliteStore
     return rows.map((row) => this.#toTask(row));
   }
 
+  async listPendingApprovals(limit: number): Promise<readonly Task[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Approval queue limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM tasks WHERE status = 'awaiting_approval'
+         ORDER BY updated_at LIMIT ?`,
+      )
+      .all(limit) as unknown as TaskRow[];
+    return rows.map((row) => this.#toTask(row));
+  }
+
   async getTaskDetails(taskId: string): Promise<TaskDetails | undefined> {
     const task = await this.get(taskId);
     if (task === undefined) return undefined;
@@ -416,6 +436,98 @@ export class SqliteStore
       recordedAt: row.recorded_at,
       ...(row.error === null ? {} : { error: row.error }),
     };
+  }
+
+  async listAgentHealth(limit: number): Promise<readonly AgentHealth[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Agent health limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM execution_metrics
+         ORDER BY recorded_at DESC, rowid DESC`,
+      )
+      .all() as unknown as MetricsRow[];
+    const summaries = new Map<string, AgentHealth>();
+    for (const row of rows) {
+      const current = summaries.get(row.agent_id);
+      if (current === undefined) {
+        summaries.set(row.agent_id, {
+          agentId: row.agent_id,
+          ...(row.provider_id === null ? {} : { providerId: row.provider_id }),
+          status: row.outcome === "failed" ? "degraded" : "healthy",
+          executions: 1,
+          succeeded: row.outcome === "succeeded" ? 1 : 0,
+          failed: row.outcome === "failed" ? 1 : 0,
+          cancelled: row.outcome === "cancelled" ? 1 : 0,
+          lastOutcome: row.outcome,
+          lastSeenAt: row.recorded_at,
+        });
+      } else {
+        summaries.set(row.agent_id, {
+          ...current,
+          executions: current.executions + 1,
+          succeeded: current.succeeded + (row.outcome === "succeeded" ? 1 : 0),
+          failed: current.failed + (row.outcome === "failed" ? 1 : 0),
+          cancelled: current.cancelled + (row.outcome === "cancelled" ? 1 : 0),
+        });
+      }
+    }
+    return [...summaries.values()].slice(0, limit);
+  }
+
+  async registerArtifact(
+    artifact: ArtifactRecord,
+    ownerTaskId?: string,
+  ): Promise<void> {
+    this.#database
+      .prepare(
+        `INSERT INTO artifacts
+          (id, owner_task_id, media_type, uri, sha256, size_bytes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           owner_task_id = excluded.owner_task_id,
+           media_type = excluded.media_type,
+           uri = excluded.uri,
+           sha256 = excluded.sha256,
+           size_bytes = excluded.size_bytes,
+           created_at = excluded.created_at`,
+      )
+      .run(
+        artifact.id,
+        ownerTaskId ?? null,
+        artifact.mediaType,
+        artifact.uri,
+        artifact.sha256,
+        artifact.sizeBytes,
+        artifact.createdAt,
+      );
+  }
+
+  async listArtifacts(limit: number): Promise<readonly RegisteredArtifact[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Artifact history limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare("SELECT * FROM artifacts ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as unknown as {
+      id: string;
+      owner_task_id: string | null;
+      media_type: string;
+      uri: string;
+      sha256: string;
+      size_bytes: number;
+      created_at: string;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      ...(row.owner_task_id === null ? {} : { ownerTaskId: row.owner_task_id }),
+      mediaType: row.media_type,
+      uri: row.uri,
+      sha256: row.sha256,
+      sizeBytes: row.size_bytes,
+      createdAt: row.created_at,
+    }));
   }
 
   async createWorkflow(input: NewWorkflowGraph): Promise<WorkflowGraph> {
@@ -1204,6 +1316,19 @@ export class SqliteStore
         ON budget_charges(scope_kind, scope_id);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (9, datetime('now'));
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        owner_task_id TEXT REFERENCES tasks(id),
+        media_type TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS artifacts_created_at
+        ON artifacts(created_at DESC);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (10, datetime('now'));
     `);
   }
 

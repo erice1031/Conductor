@@ -19,6 +19,28 @@ describe("MissionControlServer", () => {
     const task = (
       await store.create({ goal: "Inspect operations", capability: "planning" })
     ).task;
+    await store.updateStatus(task.id, "awaiting_approval");
+    await store.saveMetrics({
+      taskId: task.id,
+      agentId: "planner",
+      providerId: "codex-cli",
+      outcome: "failed",
+      latencyMs: 500,
+      costStatus: "unavailable",
+      costReason: "No pricing policy.",
+      recordedAt: "2026-08-04T12:00:00.000Z",
+    });
+    await store.registerArtifact(
+      {
+        id: "inspection-evidence",
+        mediaType: "application/json",
+        uri: "/tmp/inspection-evidence.json",
+        sha256: "a".repeat(64),
+        sizeBytes: 42,
+        createdAt: "2026-08-04T12:00:00.000Z",
+      },
+      task.id,
+    );
     await store.createWorkflow({
       name: "inspection",
       steps: [{ key: "inspect", taskId: task.id }],
@@ -58,6 +80,25 @@ describe("MissionControlServer", () => {
     const workflows = await fetch(`${base}/api/workflows`, { headers });
     expect(workflows.status).toBe(200);
     expect((await workflows.json()) as unknown[]).toHaveLength(1);
+    const approvals = await fetch(`${base}/api/approvals`, { headers });
+    expect((await approvals.json()) as unknown).toEqual([
+      expect.objectContaining({ id: task.id, status: "awaiting_approval" }),
+    ]);
+    const artifacts = await fetch(`${base}/api/artifacts`, { headers });
+    expect((await artifacts.json()) as unknown).toEqual([
+      expect.objectContaining({
+        id: "inspection-evidence",
+        ownerTaskId: task.id,
+      }),
+    ]);
+    const agents = await fetch(`${base}/api/agents`, { headers });
+    expect((await agents.json()) as unknown).toEqual([
+      expect.objectContaining({
+        agentId: "planner",
+        providerId: "codex-cli",
+        status: "degraded",
+      }),
+    ]);
   });
 
   it("rejects weak tokens, invalid limits, writes, and missing resources", async () => {

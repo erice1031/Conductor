@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FileArtifactStore } from "../src/file-artifacts.js";
+import { RegisteredArtifactStore } from "../src/registered-artifacts.js";
 
 describe("FileArtifactStore", () => {
   it("writes private JSON artifacts with reproducible integrity metadata", async () => {
@@ -35,5 +36,24 @@ describe("FileArtifactStore", () => {
     await expect(store.putJson("../escape", {})).rejects.toThrow(
       "Unsafe artifact identifier",
     );
+  });
+
+  it("registers written artifacts with their owner task", async () => {
+    const root = mkdtempSync(join(tmpdir(), "conductor-artifact-registry-"));
+    const registrations: unknown[] = [];
+    const store = new RegisteredArtifactStore(new FileArtifactStore(root), {
+      registerArtifact: async (artifact, ownerTaskId) => {
+        registrations.push({ artifact, ownerTaskId });
+      },
+      listArtifacts: async () => [],
+    });
+
+    const artifact = await store.putJson(
+      "task-1.evidence",
+      { safe: true },
+      "task-1",
+    );
+
+    expect(registrations).toEqual([{ artifact, ownerTaskId: "task-1" }]);
   });
 });

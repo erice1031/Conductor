@@ -258,10 +258,17 @@ npm run mission-control
 
 Then open `http://127.0.0.1:4310`, choose **Authenticate**, and enter the same
 token. The dashboard shows queue counts, workflow progress, task status, traces,
-usage, cost-estimation status, budgets, and audit events. The static shell
+usage, cost-estimation status, budgets, audit events, tasks awaiting approval,
+registered artifacts, and execution-derived agent health. The static shell
 contains no operational data; `/api/*` requires the bearer token. The token is
 kept in browser `sessionStorage`, which is cleared when that browser tab or
 session closes.
+
+Artifact records are registered durably when Conductor creates new review
+evidence. Files created before the registry migration remain on disk but are not
+invented into the inventory. Agent health reflects recorded execution outcomes:
+the latest failure marks an agent degraded, while a latest success or
+cancellation marks it healthy. It is not yet an active process-liveness probe.
 
 This release refuses non-loopback binds and exposes only `GET` routes. Mutation
 controls, remote TLS termination, and multi-user identity are later slices.

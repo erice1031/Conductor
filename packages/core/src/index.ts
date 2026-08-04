@@ -228,6 +228,7 @@ export class Conductor {
         await this.#saveMetrics(
           task.id,
           agent.descriptor.id,
+          agent.descriptor.providerId,
           "cancelled",
           startedAt,
           completedAt,
@@ -244,6 +245,7 @@ export class Conductor {
       await this.#saveMetrics(
         task.id,
         agent.descriptor.id,
+        agent.descriptor.providerId,
         "succeeded",
         startedAt,
         completedAt,
@@ -266,6 +268,7 @@ export class Conductor {
         await this.#saveMetrics(
           task.id,
           agent.descriptor.id,
+          agent.descriptor.providerId,
           "cancelled",
           startedAt,
           completedAt,
@@ -290,6 +293,7 @@ export class Conductor {
       await this.#saveMetrics(
         task.id,
         agent.descriptor.id,
+        agent.descriptor.providerId,
         "failed",
         startedAt,
         completedAt,
@@ -517,6 +521,7 @@ export class Conductor {
   async #saveMetrics(
     taskId: string,
     agentId: string,
+    providerId: string,
     outcome: "succeeded" | "failed" | "cancelled",
     startedAt: string,
     completedAt: string,
@@ -528,12 +533,12 @@ export class Conductor {
     await this.#metrics.saveMetrics({
       taskId,
       agentId,
+      providerId: model?.providerId ?? providerId,
       outcome,
       latencyMs: Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)),
       ...(model === undefined
         ? {}
         : {
-            providerId: model.providerId,
             model: model.model,
             usage: model.usage,
           }),

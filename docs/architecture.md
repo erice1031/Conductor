@@ -190,6 +190,17 @@ sends restrictive CSP and anti-framing headers, rejects non-GET methods,
 disables caching, and refuses non-loopback bind addresses. This boundary is
 intentionally single-operator and local-only.
 
+Approval visibility is a bounded query over tasks in `awaiting_approval`.
+Artifact-producing adapters write through a registry decorator that saves the
+immutable file first and then its identity, owner task, digest, media type,
+size, URI, and creation time in transactional state. The registry does not
+backfill or guess ownership for older files.
+
+Agent health is derived from durable execution metrics grouped by agent. The
+most recent recorded failure yields `degraded`; a most recent success or
+cancellation yields `healthy`. Counts and last-seen timestamps provide context.
+This is historical health evidence, not a heartbeat or process-liveness claim.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

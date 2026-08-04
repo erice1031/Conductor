@@ -7,6 +7,7 @@ import {
   FileArtifactStore,
   GitWorktreeWorkspaceProvider,
   MemoryAgent,
+  RegisteredArtifactStore,
   SqliteStore,
   SqliteMemoryStore,
   TaskQueryAgent,
@@ -70,7 +71,10 @@ export async function runCommand(
   const branch = acceptMode ? parsed.branch : undefined;
   const store = new SqliteStore(configuration.databasePath);
   const memory = new SqliteMemoryStore(configuration.memoryPath);
-  const artifacts = new FileArtifactStore(configuration.artifactRoot);
+  const artifacts = new RegisteredArtifactStore(
+    new FileArtifactStore(configuration.artifactRoot),
+    store,
+  );
   const worktrees = new GitWorktreeWorkspaceProvider(
     process.cwd(),
     configuration.workspaceRoot,
@@ -296,6 +300,7 @@ export async function runCommand(
         operatorDecision: "awaiting_operator",
         prohibitedAutomaticActions: ["commit", "merge", "push", "deploy"],
       },
+      workflow.builderTask.id,
     );
     response = {
       workflow,

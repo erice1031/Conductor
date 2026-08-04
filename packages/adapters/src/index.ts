@@ -24,6 +24,7 @@ export * from "./hash-embedding.js";
 export * from "./memory-agent.js";
 export * from "./memory-evaluation.js";
 export * from "./pull-request-agent.js";
+export * from "./registered-artifacts.js";
 export * from "./pgvector-memory.js";
 export * from "./sqlite.js";
 export * from "./sqlite-memory.js";

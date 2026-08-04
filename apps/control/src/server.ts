@@ -1,10 +1,16 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { TaskQueryStore, WorkflowStore } from "@conductor/contracts";
+import type {
+  ArtifactRegistry,
+  MissionControlQueryStore,
+  TaskQueryStore,
+  WorkflowStore,
+} from "@conductor/contracts";
 import { dashboardCss, dashboardHtml, dashboardJs } from "./assets.js";
 
-export interface MissionControlStore extends TaskQueryStore {
+export interface MissionControlStore
+  extends TaskQueryStore, ArtifactRegistry, MissionControlQueryStore {
   listWorkflows(
     limit: number,
   ): Promise<Awaited<ReturnType<WorkflowStore["listWorkflows"]>>>;
@@ -102,6 +108,23 @@ export class MissionControlServer {
       }
       if (url.pathname === "/api/workflows") {
         return json(response, 200, await this.#store.listWorkflows(limit(url)));
+      }
+      if (url.pathname === "/api/approvals") {
+        return json(
+          response,
+          200,
+          await this.#store.listPendingApprovals(limit(url)),
+        );
+      }
+      if (url.pathname === "/api/artifacts") {
+        return json(response, 200, await this.#store.listArtifacts(limit(url)));
+      }
+      if (url.pathname === "/api/agents") {
+        return json(
+          response,
+          200,
+          await this.#store.listAgentHealth(limit(url)),
+        );
       }
       const taskId = routeId(url.pathname, "/api/tasks/");
       if (taskId !== undefined) {

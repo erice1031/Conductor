@@ -237,8 +237,41 @@ export interface ArtifactRecord {
 }
 
 export interface ArtifactStore {
-  putJson(id: string, value: unknown): Promise<ArtifactRecord>;
+  putJson(
+    id: string,
+    value: unknown,
+    ownerTaskId?: TaskId,
+  ): Promise<ArtifactRecord>;
   get(id: string): Promise<ArtifactRecord | undefined>;
+}
+
+export interface RegisteredArtifact extends ArtifactRecord {
+  readonly ownerTaskId?: TaskId;
+}
+
+export interface ArtifactRegistry {
+  registerArtifact(
+    artifact: ArtifactRecord,
+    ownerTaskId?: TaskId,
+  ): Promise<void>;
+  listArtifacts(limit: number): Promise<readonly RegisteredArtifact[]>;
+}
+
+export interface AgentHealth {
+  readonly agentId: AgentId;
+  readonly providerId?: string;
+  readonly status: "healthy" | "degraded" | "unknown";
+  readonly executions: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly lastOutcome: ExecutionMetrics["outcome"];
+  readonly lastSeenAt: string;
+}
+
+export interface MissionControlQueryStore {
+  listPendingApprovals(limit: number): Promise<readonly Task[]>;
+  listAgentHealth(limit: number): Promise<readonly AgentHealth[]>;
 }
 
 export interface AuditEvent {
