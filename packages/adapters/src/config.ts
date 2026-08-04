@@ -4,16 +4,17 @@ import { z } from "zod";
 const configurationSchema = z.object({
   version: z.literal(1),
   databasePath: z.string().min(1).default("./brain/conductor.sqlite"),
-  openai: z
+  codex: z
     .object({
-      model: z.string().min(1).default("gpt-5.6"),
-      timeoutMs: z.number().int().positive().max(300_000).default(120_000),
-      maxOutputTokens: z.number().int().positive().max(100_000).default(4_000),
+      command: z.string().min(1).default("codex"),
+      model: z.string().min(1).optional(),
+      sandbox: z.enum(["read-only", "workspace-write"]).default("read-only"),
+      timeoutMs: z.number().int().positive().max(900_000).default(300_000),
     })
     .default({
-      model: "gpt-5.6",
-      timeoutMs: 120_000,
-      maxOutputTokens: 4_000,
+      command: "codex",
+      sandbox: "read-only",
+      timeoutMs: 300_000,
     }),
   routing: z.object({
     defaultAgentId: z.string().min(1),

@@ -41,18 +41,20 @@ npm run check
 npm run dev -- "Plan the first provider integration"
 ```
 
-Without `OPENAI_API_KEY`, the CLI uses a local demonstration planner. With the
-key set in the process environment, it invokes the configured OpenAI model
-through the Responses API. In both modes, tasks, results, and audit events are
-stored in `brain/conductor.sqlite`.
+The CLI invokes the locally installed Codex CLI in non-interactive mode and
+reuses its saved ChatGPT authentication. Conductor launches it ephemerally in a
+read-only sandbox by default. Tasks, results, usage, and audit events are stored
+in `brain/conductor.sqlite`.
 
-Never put the key in a tracked file.
+Run `codex login status` to verify authentication. Set `CONDUCTOR_LOCAL_DEMO=1`
+only when an offline smoke test is needed.
 
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable
-audit events and results, exact-action interactive approvals, and an optional
-OpenAI planning adapter. No autonomous tool execution is enabled.
+audit events and results, exact-action interactive approvals, and a
+subscription-authenticated Codex CLI planning adapter. No autonomous write tool
+execution is enabled.
 
 ## Security
 

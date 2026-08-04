@@ -11,6 +11,8 @@ Conductor is pre-release software and must not yet control production systems.
 - The local `secrets/` directory is ignored as defense in depth; it is not a
   long-term secret-management solution.
 - Use narrowly scoped, revocable credentials for every provider and tool.
+- Codex CLI authentication remains under `$CODEX_HOME`. Treat `auth.json` like a
+  password; never copy it into this repository or expose it to worker output.
 
 ## Action policy
 

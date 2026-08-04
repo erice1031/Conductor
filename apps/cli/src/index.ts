@@ -1,7 +1,7 @@
 import {
   DeterministicTaskRouter,
   InteractiveApprovalProvider,
-  OpenAIPlanningAgent,
+  CodexCliPlanningAgent,
   SqliteStore,
   loadConfiguration,
 } from "@conductor/adapters";
@@ -24,18 +24,18 @@ const localPlanner: Agent = {
 const configPath =
   process.env.CONDUCTOR_CONFIG_PATH ?? "./config/conductor.example.json";
 const configuration = await loadConfiguration(configPath);
-const apiKey = process.env.OPENAI_API_KEY;
-const openAIModel =
-  process.env.CONDUCTOR_OPENAI_MODEL ?? configuration.openai.model;
-const planner =
-  apiKey === undefined || apiKey.length === 0
-    ? localPlanner
-    : new OpenAIPlanningAgent({
-        apiKey,
-        model: openAIModel,
-        timeoutMs: configuration.openai.timeoutMs,
-        maxOutputTokens: configuration.openai.maxOutputTokens,
-      });
+const localDemo = process.env.CONDUCTOR_LOCAL_DEMO === "1";
+const planner = localDemo
+  ? localPlanner
+  : new CodexCliPlanningAgent({
+      command: configuration.codex.command,
+      cwd: process.cwd(),
+      ...(configuration.codex.model === undefined
+        ? {}
+        : { model: configuration.codex.model }),
+      sandbox: configuration.codex.sandbox,
+      timeoutMs: configuration.codex.timeoutMs,
+    });
 const store = new SqliteStore(configuration.databasePath);
 const conductor = new Conductor({
   agents: [planner],
@@ -54,7 +54,7 @@ const audit = await store.list(task.id);
 process.stdout.write(
   `${JSON.stringify(
     {
-      mode: apiKey === undefined ? "local-demo" : "openai",
+      mode: localDemo ? "local-demo" : "codex-cli",
       result,
       audit,
     },

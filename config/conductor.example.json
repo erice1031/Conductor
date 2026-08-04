@@ -1,10 +1,10 @@
 {
   "version": 1,
   "databasePath": "./brain/conductor.sqlite",
-  "openai": {
-    "model": "gpt-5.6",
-    "timeoutMs": 120000,
-    "maxOutputTokens": 4000
+  "codex": {
+    "command": "codex",
+    "sandbox": "read-only",
+    "timeoutMs": 300000
   },
   "routing": {
     "defaultAgentId": "planner",
