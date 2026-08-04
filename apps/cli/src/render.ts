@@ -145,6 +145,20 @@ export function renderHuman(command: CliCommand, value: unknown): string {
   if (command.kind === "discard") {
     return `Workspace ${command.taskId} and its uncommitted changes were discarded.`;
   }
+  if (command.kind === "propose-pr") {
+    const proposal = asRecord(result.output);
+    const evidence = asRecord(proposal.evidence);
+    return [
+      "Draft pull-request proposal approved.",
+      `Title: ${stringValue(proposal.title)}`,
+      `Base: ${stringValue(proposal.baseBranch)}`,
+      `Head: ${stringValue(proposal.headBranch)}`,
+      `Evidence: ${stringValue(evidence.uri)}`,
+      `SHA-256: ${stringValue(evidence.sha256)}`,
+      "",
+      "No pull request was created or published.",
+    ].join("\n");
+  }
   return [
     `Task: ${stringValue(result.taskId)}`,
     `Agent: ${stringValue(result.agentId)}`,

@@ -33,6 +33,22 @@ describe("parseCommand", () => {
       taskId: "task-1",
       json: false,
     });
+    expect(
+      parseCommand([
+        "propose-pr",
+        "builder-1",
+        "main",
+        "Add",
+        "the",
+        "feature",
+      ]),
+    ).toEqual({
+      kind: "propose-pr",
+      taskId: "builder-1",
+      baseBranch: "main",
+      title: "Add the feature",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -56,6 +72,9 @@ describe("parseCommand", () => {
     ).toThrow("--idempotency-key requires");
     expect(() => parseCommand(["cancel"])).toThrow(
       "cancel requires one task ID",
+    );
+    expect(() => parseCommand(["propose-pr", "builder-1"])).toThrow(
+      "propose-pr requires a builder task ID, base branch, and title",
     );
   });
 
@@ -99,6 +118,32 @@ describe("renderHuman", () => {
     expect(rendered).toContain("Evidence: /tmp/artifacts");
     expect(rendered).toContain("SHA-256: abc123");
     expect(rendered).toContain("No branch or deletion action was taken.");
+  });
+
+  it("renders an approved proposal without claiming publication", () => {
+    const rendered = renderHuman(
+      {
+        kind: "propose-pr",
+        taskId: "builder-1",
+        baseBranch: "main",
+        title: "Add feature",
+        json: false,
+      },
+      {
+        result: {
+          output: {
+            title: "Add feature",
+            baseBranch: "main",
+            headBranch: "conductor/feature",
+            evidence: { uri: "/evidence.json", sha256: "abc123" },
+          },
+        },
+      },
+    );
+    expect(rendered).toContain("Draft pull-request proposal approved.");
+    expect(rendered).toContain("Base: main");
+    expect(rendered).toContain("Head: conductor/feature");
+    expect(rendered).toContain("No pull request was created or published.");
   });
 
   it("renders an empty workspace inventory concisely", () => {

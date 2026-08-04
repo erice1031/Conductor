@@ -94,6 +94,18 @@ branch inside the worktree while preserving uncommitted changes. Discarding
 force-removes the selected worktree and its uncommitted changes. Both mutations
 require interactive approval and are audited.
 
+After accepting a reviewed workspace onto a branch, prepare an exact,
+approval-gated draft pull-request proposal:
+
+```bash
+npm run conductor -- propose-pr <builder-task-id> main "Describe the change"
+```
+
+Conductor verifies the accepted head branch, successful linked review, and
+hashed review-evidence artifact before requesting interactive approval for the
+exact title and base branch. Approval produces a durable proposal record only;
+it does not call GitHub, create a pull request, push, merge, or deploy.
+
 Inspect durable task history, including tasks from earlier CLI processes:
 
 ```bash

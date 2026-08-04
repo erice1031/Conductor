@@ -44,6 +44,7 @@ and inspect a durable, attributable result after restart.
 - [x] Produce durable artifacts and review evidence without automatic merge or
       deployment.
 - [x] Record token use, latency, failures, and explicit cost-estimation status.
+- [x] Add an evidence-verified, approval-gated draft pull-request proposal.
 
 Exit criterion: Conductor can prepare a reviewed local change and request
 approval for a draft pull request.

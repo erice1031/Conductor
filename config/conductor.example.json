@@ -55,6 +55,11 @@
         "capability": "task_show",
         "agentId": "task-query",
         "priority": 100
+      },
+      {
+        "capability": "draft_pr_proposal",
+        "agentId": "draft-pr-proposal",
+        "priority": 100
       }
     ]
   },

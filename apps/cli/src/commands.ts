@@ -20,6 +20,12 @@ export type CliCommand =
           readonly branch: string;
         }
       | { readonly kind: "discard"; readonly taskId: string }
+      | {
+          readonly kind: "propose-pr";
+          readonly taskId: string;
+          readonly baseBranch: string;
+          readonly title: string;
+        }
     ) & {
       readonly json: boolean;
       readonly idempotencyKey?: string;
@@ -120,6 +126,19 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         taskId: requireSingle(values, "discard requires one builder task ID."),
         ...options,
       };
+    case "propose-pr":
+      if (values.length < 3) {
+        throw new Error(
+          "propose-pr requires a builder task ID, base branch, and title.",
+        );
+      }
+      return {
+        kind: "propose-pr",
+        taskId: values[0]!,
+        baseBranch: values[1]!,
+        title: values.slice(2).join(" "),
+        ...options,
+      };
     default:
       return { kind: "plan", goal: args.join(" "), ...options };
   }
@@ -197,6 +216,8 @@ Usage:
   conductor inspect <task-id>           Inspect workspace status
   conductor accept <task-id> <branch>   Attach accepted work to a new branch
   conductor discard <task-id>           Delete a workspace and its changes
+  conductor propose-pr <id> <base> <title>
+                                         Approve an exact draft PR proposal
 
 Options:
   --json                                Emit machine-readable JSON

@@ -1,5 +1,6 @@
 import {
   DeterministicTaskRouter,
+  DraftPullRequestProposalAgent,
   InteractiveApprovalProvider,
   CodexCliPlanningAgent,
   FileArtifactStore,
@@ -43,6 +44,7 @@ export async function runCommand(
   const inspectMode = parsed.kind === "inspect";
   const acceptMode = parsed.kind === "accept";
   const discardMode = parsed.kind === "discard";
+  const proposePrMode = parsed.kind === "propose-pr";
   const sourceTaskId = reviewMode ? parsed.taskId : undefined;
   const workspaceTaskId =
     inspectMode || acceptMode || discardMode ? parsed.taskId : undefined;
@@ -121,8 +123,21 @@ export async function runCommand(
     async (taskId) => await store.getLatestReview(taskId),
   );
   const taskQuery = new TaskQueryAgent(store);
+  const draftPrProposal = new DraftPullRequestProposalAgent(
+    worktrees,
+    store,
+    artifacts,
+    async (taskId) => await store.getLatestReview(taskId),
+  );
   const conductor = new Conductor({
-    agents: [planner, builder, reviewer, workspaceManager, taskQuery],
+    agents: [
+      planner,
+      builder,
+      reviewer,
+      workspaceManager,
+      taskQuery,
+      draftPrProposal,
+    ],
     approvals: new InteractiveApprovalProvider(),
     router: new DeterministicTaskRouter(configuration.routing.rules),
     tasks: store,
@@ -154,7 +169,9 @@ export async function runCommand(
                 ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
                 : discardMode
                   ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
-                  : suppliedGoal || "Plan the Conductor MVP";
+                  : proposePrMode
+                    ? `Approve draft pull request '${parsed.title}' from builder ${parsed.taskId} into ${parsed.baseBranch}`
+                    : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
@@ -173,7 +190,9 @@ export async function runCommand(
                   ? "workspace_accept"
                   : discardMode
                     ? "workspace_discard"
-                    : "planning";
+                    : proposePrMode
+                      ? "draft_pr_proposal"
+                      : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (cancelMode) {
     const cancellation = await conductor.cancelTask(
@@ -236,7 +255,10 @@ export async function runCommand(
         : { idempotencyKey: parsed.idempotencyKey }),
       goal,
       capability,
-      risk: buildMode || acceptMode || discardMode ? "high" : "low",
+      risk:
+        buildMode || acceptMode || discardMode || proposePrMode
+          ? "high"
+          : "low",
       metadata: buildMode
         ? { effects: ["create_detached_worktree", "write_workspace_files"] }
         : reviewMode
@@ -273,7 +295,17 @@ export async function runCommand(
                           "delete_uncommitted_changes",
                         ],
                       }
-                    : {},
+                    : proposePrMode
+                      ? {
+                          builderTaskId: parsed.taskId,
+                          baseBranch: parsed.baseBranch,
+                          title: parsed.title,
+                          effects: [
+                            "approve_exact_draft_pr_proposal",
+                            "no_publication",
+                          ],
+                        }
+                      : {},
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };

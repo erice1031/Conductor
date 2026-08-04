@@ -163,6 +163,11 @@ returns a SHA-256 digest, media type, size, and URI. Bundles contain workspace
 state, builder and reviewer evidence, telemetry, and the unresolved operator
 decision; artifact generation grants no publication authority.
 
+Draft pull-request handoff is a separate high-risk task. It verifies the
+accepted workspace branch, successful linked review, and evidence digest before
+requesting approval bound to the exact base branch and title. The resulting
+proposal records operator intent but deliberately performs no GitHub action.
+
 Operators can query recent tasks and retrieve a task with its execution and
 ordered audit trail through a provider-independent read contract. This view is
 read-only and uses transactional task state rather than memory or log files.
