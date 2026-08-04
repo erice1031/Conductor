@@ -16,6 +16,7 @@ export interface CodexCliAgentOptions {
   readonly model?: string;
   readonly sandbox: "read-only" | "workspace-write";
   readonly timeoutMs: number;
+  readonly mode?: "execute" | "review-uncommitted";
 }
 
 interface CodexEvent {
@@ -86,19 +87,25 @@ export class CodexCliPlanningAgent implements Agent {
   }
 
   async #run(prompt: string, cwd: string): Promise<readonly CodexEvent[]> {
-    const arguments_ = [
-      "exec",
-      "--json",
-      "--ephemeral",
-      "--sandbox",
-      this.#options.sandbox,
-      "--cd",
-      cwd,
-    ];
+    const arguments_ =
+      this.#options.mode === "review-uncommitted"
+        ? ["exec", "review", "--uncommitted", "--json", "--ephemeral"]
+        : [
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--sandbox",
+            this.#options.sandbox,
+            "--cd",
+            cwd,
+          ];
     if (this.#options.model !== undefined) {
       arguments_.push("--model", this.#options.model);
     }
-    arguments_.push("-");
+    const acceptsPrompt = this.#options.mode !== "review-uncommitted";
+    if (acceptsPrompt) {
+      arguments_.push("-");
+    }
 
     return await new Promise((resolve, reject) => {
       const child = spawn(this.#options.command ?? "codex", arguments_, {
@@ -149,7 +156,7 @@ export class CodexCliPlanningAgent implements Agent {
           );
         }
       });
-      child.stdin.end(prompt);
+      child.stdin.end(acceptsPrompt ? prompt : undefined);
     });
   }
 }

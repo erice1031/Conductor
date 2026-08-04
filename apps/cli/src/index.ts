@@ -27,7 +27,16 @@ const configPath =
 const configuration = await loadConfiguration(configPath);
 const localDemo = process.env.CONDUCTOR_LOCAL_DEMO === "1";
 const buildMode = process.argv[2] === "--build";
-const goalArguments = buildMode ? process.argv.slice(3) : process.argv.slice(2);
+const reviewMode = process.argv[2] === "--review";
+const sourceTaskId = reviewMode ? process.argv[3] : undefined;
+if (reviewMode && sourceTaskId === undefined) {
+  throw new Error("Usage: npm run dev -- --review <builder-task-id> [focus]");
+}
+const goalArguments = buildMode
+  ? process.argv.slice(3)
+  : reviewMode
+    ? process.argv.slice(4)
+    : process.argv.slice(2);
 const worktrees = new GitWorktreeWorkspaceProvider(
   process.cwd(),
   configuration.workspaceRoot,
@@ -65,9 +74,37 @@ const builder = new CodexCliPlanningAgent({
   sandbox: "workspace-write",
   timeoutMs: configuration.codex.timeoutMs,
 });
+const reviewer = new CodexCliPlanningAgent({
+  command: configuration.codex.command,
+  cwd: process.cwd(),
+  descriptor: {
+    id: "reviewer-codex",
+    name: "Codex CLI reviewer",
+    capabilities: ["code_review"],
+    providerId: "codex-cli",
+  },
+  instructions: [
+    "Review the uncommitted builder changes for correctness, regressions, security, and missing tests.",
+    "Report only actionable findings, prioritized by severity, with file and line references.",
+    "Do not modify files. If there are no findings, say so and identify residual testing risks.",
+  ].join("\n"),
+  resolveCwd: async (task) => {
+    const linkedTaskId = task.metadata.sourceTaskId;
+    if (typeof linkedTaskId !== "string") {
+      throw new Error("Review task is missing sourceTaskId.");
+    }
+    return await worktrees.open(linkedTaskId);
+  },
+  mode: "review-uncommitted",
+  ...(configuration.codex.model === undefined
+    ? {}
+    : { model: configuration.codex.model }),
+  sandbox: "read-only",
+  timeoutMs: configuration.codex.timeoutMs,
+});
 const store = new SqliteStore(configuration.databasePath);
 const conductor = new Conductor({
-  agents: [planner, builder],
+  agents: [planner, builder, reviewer],
   approvals: new InteractiveApprovalProvider(),
   router: new DeterministicTaskRouter(configuration.routing.rules),
   tasks: store,
@@ -75,14 +112,22 @@ const conductor = new Conductor({
   executions: store,
 });
 
-const goal = goalArguments.join(" ").trim() || "Plan the Conductor MVP";
+const suppliedGoal = goalArguments.join(" ").trim();
+const goal = reviewMode
+  ? `Review builder task ${String(sourceTaskId)}${suppliedGoal.length > 0 ? ` with focus: ${suppliedGoal}` : ""}`
+  : suppliedGoal || "Plan the Conductor MVP";
 const task = await conductor.createTask({
   goal,
-  capability: buildMode ? "coding" : "planning",
+  capability: buildMode ? "coding" : reviewMode ? "code_review" : "planning",
   risk: buildMode ? "high" : "low",
   metadata: buildMode
     ? { effects: ["create_detached_worktree", "write_workspace_files"] }
-    : {},
+    : reviewMode
+      ? {
+          sourceTaskId,
+          effects: ["read_builder_worktree", "produce_review"],
+        }
+      : {},
 });
 const result = await conductor.execute(task.id);
 const audit = await store.list(task.id);

@@ -36,6 +36,22 @@ export class GitWorktreeWorkspaceProvider implements WorkspaceProvider {
       cwd: this.#repositoryRoot,
     });
   }
+
+  async open(taskId: string): Promise<string> {
+    assertSafeTaskId(taskId);
+    const root = await realpath(this.#workspaceRoot);
+    const target = await realpath(join(root, taskId));
+    assertContained(root, target);
+    const { stdout } = await executeFile(
+      "git",
+      ["rev-parse", "--is-inside-work-tree"],
+      { cwd: target },
+    );
+    if (stdout.trim() !== "true") {
+      throw new Error(`Workspace is not a Git worktree: ${target}`);
+    }
+    return target;
+  }
 }
 
 function assertSafeTaskId(taskId: string): void {

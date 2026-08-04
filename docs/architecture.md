@@ -104,6 +104,11 @@ receives `workspace-write` for that worktree, not the primary checkout.
 Completed changes remain uncommitted for inspection, and cleanup refuses to
 remove a modified worktree.
 
+A review is a separate task linked to the builder task ID. The reviewer resolves
+the existing worktree, invokes Codex's dedicated uncommitted-review mode, and
+persists findings as an independent execution. It receives no write sandbox.
+This is role and session separation; provider diversity remains future work.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, and deletion

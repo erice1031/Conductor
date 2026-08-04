@@ -19,6 +19,11 @@
         "capability": "coding",
         "agentId": "builder-codex",
         "priority": 100
+      },
+      {
+        "capability": "code_review",
+        "agentId": "reviewer-codex",
+        "priority": 100
       }
     ]
   },

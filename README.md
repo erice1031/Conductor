@@ -65,6 +65,16 @@ npm run dev -- --build "Add a health-check command"
 Builder output remains uncommitted for inspection. Conductor does not push,
 merge, deploy, or force-delete a modified worktree.
 
+Review a completed builder worktree by its builder task ID:
+
+```bash
+npm run dev -- --review <builder-task-id>
+```
+
+The reviewer starts a separate ephemeral Codex review session using the
+uncommitted-change preset. It reads the worktree and persists its findings
+without modifying files.
+
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable

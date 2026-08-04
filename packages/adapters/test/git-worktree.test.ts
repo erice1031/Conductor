@@ -29,6 +29,7 @@ describe("GitWorktreeWorkspaceProvider", () => {
     const provider = new GitWorktreeWorkspaceProvider(repository, workspaces);
 
     const workspace = await provider.create("task-123");
+    expect(await provider.open("task-123")).toBe(workspace);
     writeFileSync(join(workspace, "README.md"), "isolated\n");
 
     expect(readFileSync(join(repository, "README.md"), "utf8")).toBe(
@@ -57,5 +58,12 @@ describe("GitWorktreeWorkspaceProvider", () => {
     await expect(provider.create("../escape")).rejects.toThrow(
       "Unsafe task identifier",
     );
+  });
+
+  it("rejects review lookup when the worktree does not exist", async () => {
+    const root = mkdtempSync(join(tmpdir(), "conductor-missing-"));
+    const provider = new GitWorktreeWorkspaceProvider(root, join(root, "work"));
+
+    await expect(provider.open("missing-task")).rejects.toThrow();
   });
 });
