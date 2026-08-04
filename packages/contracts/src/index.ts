@@ -37,6 +37,28 @@ export interface TaskExecution {
   readonly completedAt: string;
 }
 
+export interface ModelUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly totalTokens: number;
+}
+
+export interface ModelResult {
+  readonly providerId: string;
+  readonly model: string;
+  readonly responseId: string;
+  readonly output: string;
+  readonly usage: ModelUsage;
+}
+
+export interface AuditEvent {
+  readonly id: string;
+  readonly taskId: TaskId;
+  readonly type: string;
+  readonly occurredAt: string;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
 export interface AgentDescriptor {
   readonly id: AgentId;
   readonly name: string;
@@ -81,6 +103,11 @@ export interface TaskStore {
   updateStatus(id: TaskId, status: TaskStatus): Promise<Task>;
 }
 
+export interface ExecutionStore {
+  save(execution: TaskExecution): Promise<void>;
+  getExecution(taskId: TaskId): Promise<TaskExecution | undefined>;
+}
+
 export interface ApprovalProvider {
   request(request: ApprovalRequest): Promise<ApprovalDecision>;
 }
@@ -93,6 +120,14 @@ export interface MemoryProvider {
 export interface ModelProvider {
   readonly id: string;
   invoke(input: unknown): Promise<unknown>;
+}
+
+export interface AuditStore {
+  append(
+    event: Omit<AuditEvent, "id" | "occurredAt"> &
+      Partial<Pick<AuditEvent, "id" | "occurredAt">>,
+  ): Promise<AuditEvent>;
+  list(taskId: TaskId): Promise<readonly AuditEvent[]>;
 }
 
 export interface ToolProvider {

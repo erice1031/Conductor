@@ -1,0 +1,239 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  AuditEvent,
+  AuditStore,
+  ExecutionStore,
+  NewTask,
+  Task,
+  TaskExecution,
+  TaskStatus,
+  TaskStore,
+} from "@conductor/contracts";
+
+interface TaskRow {
+  id: string;
+  goal: string;
+  capability: string;
+  risk: Task["risk"];
+  status: TaskStatus;
+  created_at: string;
+  updated_at: string;
+  metadata: string;
+}
+
+interface AuditRow {
+  id: string;
+  task_id: string;
+  type: string;
+  occurred_at: string;
+  attributes: string;
+}
+
+interface ExecutionRow {
+  task_id: string;
+  agent_id: string;
+  output: string;
+  started_at: string;
+  completed_at: string;
+}
+
+export class SqliteStore implements TaskStore, AuditStore, ExecutionStore {
+  readonly #database: DatabaseSync;
+  readonly #now: () => Date;
+
+  constructor(path: string, now: () => Date = () => new Date()) {
+    mkdirSync(dirname(path), { recursive: true });
+    this.#database = new DatabaseSync(path);
+    this.#now = now;
+    this.#database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+    this.#migrate();
+  }
+
+  close(): void {
+    this.#database.close();
+  }
+
+  async create(input: NewTask): Promise<Task> {
+    const timestamp = this.#now().toISOString();
+    const task: Task = {
+      id: randomUUID(),
+      goal: input.goal,
+      capability: input.capability,
+      risk: input.risk ?? "low",
+      status: "pending",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      metadata: input.metadata ?? {},
+    };
+    this.#database
+      .prepare(
+        `INSERT INTO tasks
+          (id, goal, capability, risk, status, created_at, updated_at, metadata)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        task.id,
+        task.goal,
+        task.capability,
+        task.risk,
+        task.status,
+        task.createdAt,
+        task.updatedAt,
+        JSON.stringify(task.metadata),
+      );
+    return task;
+  }
+
+  async get(id: string): Promise<Task | undefined> {
+    const row = this.#database
+      .prepare("SELECT * FROM tasks WHERE id = ?")
+      .get(id) as TaskRow | undefined;
+    return row === undefined ? undefined : this.#toTask(row);
+  }
+
+  async updateStatus(id: string, status: TaskStatus): Promise<Task> {
+    const updatedAt = this.#now().toISOString();
+    const result = this.#database
+      .prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?")
+      .run(status, updatedAt, id);
+    if (result.changes !== 1) {
+      throw new Error(`Task not found: ${id}`);
+    }
+    const task = await this.get(id);
+    if (task === undefined) {
+      throw new Error(`Task disappeared after update: ${id}`);
+    }
+    return task;
+  }
+
+  async append(
+    input: Omit<AuditEvent, "id" | "occurredAt"> &
+      Partial<Pick<AuditEvent, "id" | "occurredAt">>,
+  ): Promise<AuditEvent> {
+    const event: AuditEvent = {
+      id: input.id ?? randomUUID(),
+      taskId: input.taskId,
+      type: input.type,
+      occurredAt: input.occurredAt ?? this.#now().toISOString(),
+      attributes: input.attributes,
+    };
+    this.#database
+      .prepare(
+        `INSERT INTO audit_events
+          (id, task_id, type, occurred_at, attributes)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.id,
+        event.taskId,
+        event.type,
+        event.occurredAt,
+        JSON.stringify(event.attributes),
+      );
+    return event;
+  }
+
+  async list(taskId: string): Promise<readonly AuditEvent[]> {
+    const rows = this.#database
+      .prepare(
+        "SELECT * FROM audit_events WHERE task_id = ? ORDER BY occurred_at, rowid",
+      )
+      .all(taskId) as unknown as AuditRow[];
+    return rows.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      type: row.type,
+      occurredAt: row.occurred_at,
+      attributes: JSON.parse(row.attributes) as Record<string, unknown>,
+    }));
+  }
+
+  async save(execution: TaskExecution): Promise<void> {
+    this.#database
+      .prepare(
+        `INSERT INTO executions
+          (task_id, agent_id, output, started_at, completed_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(task_id) DO UPDATE SET
+           agent_id = excluded.agent_id,
+           output = excluded.output,
+           started_at = excluded.started_at,
+           completed_at = excluded.completed_at`,
+      )
+      .run(
+        execution.taskId,
+        execution.agentId,
+        JSON.stringify(execution.output),
+        execution.startedAt,
+        execution.completedAt,
+      );
+  }
+
+  async getExecution(taskId: string): Promise<TaskExecution | undefined> {
+    const row = this.#database
+      .prepare("SELECT * FROM executions WHERE task_id = ?")
+      .get(taskId) as ExecutionRow | undefined;
+    return row === undefined
+      ? undefined
+      : {
+          taskId: row.task_id,
+          agentId: row.agent_id,
+          output: JSON.parse(row.output) as unknown,
+          startedAt: row.started_at,
+          completedAt: row.completed_at,
+        };
+  }
+
+  #migrate(): void {
+    this.#database.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        goal TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        risk TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        metadata TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        type TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        attributes TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS executions (
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+        agent_id TEXT NOT NULL,
+        output TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        completed_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS audit_events_task_id
+        ON audit_events(task_id, occurred_at);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (1, datetime('now'));
+    `);
+  }
+
+  #toTask(row: TaskRow): Task {
+    return {
+      id: row.id,
+      goal: row.goal,
+      capability: row.capability,
+      risk: row.risk,
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      metadata: JSON.parse(row.metadata) as Record<string, unknown>,
+    };
+  }
+}

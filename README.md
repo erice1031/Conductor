@@ -3,9 +3,9 @@
 Conductor is a secure, observable AI operations platform for coordinating
 specialized agents, tools, memory, and human approvals.
 
-The project is at its foundation milestone. The current code proves the central
-boundary: core orchestration depends on contracts, while model vendors, memory
-systems, tools, and storage remain replaceable adapters.
+The project is in its durable single-agent milestone. Core orchestration depends
+on contracts, while model vendors, memory systems, tools, and storage remain
+replaceable adapters.
 
 ## Principles
 
@@ -41,13 +41,18 @@ npm run check
 npm run dev -- "Plan the first provider integration"
 ```
 
-The demonstration CLI has no network access and invokes no external model.
+Without `OPENAI_API_KEY`, the CLI uses a local demonstration planner. With the
+key set in the process environment, it invokes the configured OpenAI model
+through the Responses API. In both modes, tasks, results, and audit events are
+stored in `brain/conductor.sqlite`.
+
+Never put the key in a tracked file.
 
 ## Status
 
-Milestone 0 is scaffolded. No production provider, persistence, or autonomous
-tool execution is enabled. See [the roadmap](docs/roadmap.md) for the planned
-sequence.
+Milestone 1 now includes validated configuration, SQLite persistence, durable
+audit events and results, exact-action interactive approvals, and an optional
+OpenAI planning adapter. No autonomous tool execution is enabled.
 
 ## Security
 

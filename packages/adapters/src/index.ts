@@ -12,6 +12,11 @@ import type {
   TaskStore,
 } from "@conductor/contracts";
 
+export * from "./approval.js";
+export * from "./config.js";
+export * from "./openai.js";
+export * from "./sqlite.js";
+
 export class InMemoryTaskStore implements TaskStore {
   readonly #tasks = new Map<string, Task>();
   readonly #now: () => Date;

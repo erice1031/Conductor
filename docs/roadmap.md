@@ -17,12 +17,13 @@ Exit criterion: the local demonstration passes the full validation suite.
 
 ## Milestone 1 — Durable single-agent workflow
 
-- Add validated configuration loading.
-- Add SQLite development storage and migrations.
-- Add structured audit events and OpenTelemetry-compatible tracing.
-- Implement one model provider and one agent adapter.
-- Add interactive approvals bound to exact actions.
-- Add timeout, cancellation, idempotency, and retry policies.
+- [x] Add validated configuration loading.
+- [x] Add SQLite development storage and migrations.
+- [x] Add durable audit events and execution results.
+- [x] Implement an OpenAI Responses API planning adapter.
+- [x] Add interactive approvals bound to exact actions.
+- [x] Add provider timeouts and bounded retries.
+- [ ] Add cancellation, idempotency keys, and OpenTelemetry-compatible tracing.
 
 Exit criterion: an operator can submit a planning task, approve it when needed,
 and inspect a durable, attributable result after restart.

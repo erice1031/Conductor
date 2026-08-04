@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@conductor/contracts": "0.1.0"
+    "@conductor/contracts": "0.1.0",
+    "openai": "^7.4.0",
+    "zod": "^4.4.3"
   },
   "exports": {
     ".": {

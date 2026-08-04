@@ -1,5 +1,11 @@
 {
   "version": 1,
+  "databasePath": "./brain/conductor.sqlite",
+  "openai": {
+    "model": "gpt-5.6",
+    "timeoutMs": 120000,
+    "maxOutputTokens": 4000
+  },
   "routing": {
     "defaultAgentId": "planner",
     "rules": [

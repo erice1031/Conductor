@@ -1,10 +1,12 @@
 import type {
   Agent,
+  AuditStore,
   ApprovalProvider,
   NewTask,
   RoutingDecision,
   Task,
   TaskExecution,
+  ExecutionStore,
   TaskRouter,
   TaskStore,
 } from "@conductor/contracts";
@@ -14,6 +16,8 @@ export interface ConductorDependencies {
   readonly approvals: ApprovalProvider;
   readonly router: TaskRouter;
   readonly tasks: TaskStore;
+  readonly audit?: AuditStore;
+  readonly executions?: ExecutionStore;
   readonly now?: () => Date;
 }
 
@@ -22,6 +26,8 @@ export class Conductor {
   readonly #approvals: ApprovalProvider;
   readonly #router: TaskRouter;
   readonly #tasks: TaskStore;
+  readonly #audit: AuditStore | undefined;
+  readonly #executions: ExecutionStore | undefined;
   readonly #now: () => Date;
 
   constructor(dependencies: ConductorDependencies) {
@@ -31,6 +37,8 @@ export class Conductor {
     this.#approvals = dependencies.approvals;
     this.#router = dependencies.router;
     this.#tasks = dependencies.tasks;
+    this.#audit = dependencies.audit;
+    this.#executions = dependencies.executions;
     this.#now = dependencies.now ?? (() => new Date());
   }
 
@@ -39,17 +47,23 @@ export class Conductor {
       throw new Error("A task goal is required.");
     }
 
-    return this.#tasks.create(input);
+    return this.#createTask(input);
   }
 
   async execute(taskId: string): Promise<TaskExecution> {
     const task = await this.#requireTask(taskId);
+    await this.#record(task.id, "task.execution_requested");
     await this.#tasks.updateStatus(task.id, "planning");
 
     const route = await this.#router.route(
       task,
       [...this.#agents.values()].map((agent) => agent.descriptor),
     );
+    await this.#record(task.id, "task.routed", {
+      agentId: route.agentId,
+      reason: route.reason,
+      policyVersion: route.policyVersion,
+    });
     const agent = this.#agents.get(route.agentId);
     if (agent === undefined) {
       throw new Error(`Router selected unknown agent: ${route.agentId}`);
@@ -62,16 +76,24 @@ export class Conductor {
     try {
       const output = await agent.execute(task);
       const completedAt = this.#now().toISOString();
-      await this.#tasks.updateStatus(task.id, "succeeded");
-      return {
+      const execution: TaskExecution = {
         taskId: task.id,
         agentId: agent.descriptor.id,
         output,
         startedAt,
         completedAt,
       };
+      await this.#executions?.save(execution);
+      await this.#tasks.updateStatus(task.id, "succeeded");
+      await this.#record(task.id, "task.succeeded", {
+        agentId: agent.descriptor.id,
+      });
+      return execution;
     } catch (error) {
       await this.#tasks.updateStatus(task.id, "failed");
+      await this.#record(task.id, "task.failed", {
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
       throw error;
     }
   }
@@ -87,6 +109,11 @@ export class Conductor {
       risk: task.risk,
       summary: `${route.agentId} will execute: ${task.goal}`,
     });
+    await this.#record(task.id, "approval.decided", {
+      approved: decision.approved,
+      decidedBy: decision.decidedBy,
+      reason: decision.reason ?? null,
+    });
 
     if (!decision.approved) {
       await this.#tasks.updateStatus(task.id, "cancelled");
@@ -100,5 +127,22 @@ export class Conductor {
       throw new Error(`Task not found: ${taskId}`);
     }
     return task;
+  }
+
+  async #createTask(input: NewTask): Promise<Task> {
+    const task = await this.#tasks.create(input);
+    await this.#record(task.id, "task.created", {
+      capability: task.capability,
+      risk: task.risk,
+    });
+    return task;
+  }
+
+  async #record(
+    taskId: string,
+    type: string,
+    attributes: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    await this.#audit?.append({ taskId, type, attributes });
   }
 }
