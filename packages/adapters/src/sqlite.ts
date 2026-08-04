@@ -6,6 +6,8 @@ import type {
   AuditEvent,
   AuditStore,
   ExecutionStore,
+  ExecutionMetrics,
+  ExecutionMetricsStore,
   NewTask,
   Task,
   TaskCreation,
@@ -59,8 +61,31 @@ interface TraceRow {
   attributes: string;
 }
 
+interface MetricsRow {
+  task_id: string;
+  agent_id: string;
+  outcome: ExecutionMetrics["outcome"];
+  latency_ms: number;
+  provider_id: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  total_tokens: number | null;
+  estimated_cost_usd: number | null;
+  cost_status: ExecutionMetrics["costStatus"];
+  cost_reason: string;
+  recorded_at: string;
+  error: string | null;
+}
+
 export class SqliteStore
-  implements TaskStore, AuditStore, ExecutionStore, TaskQueryStore, TraceStore
+  implements
+    TaskStore,
+    AuditStore,
+    ExecutionStore,
+    TaskQueryStore,
+    TraceStore,
+    ExecutionMetricsStore
 {
   readonly #database: DatabaseSync;
   readonly #now: () => Date;
@@ -269,11 +294,87 @@ export class SqliteStore
     const task = await this.get(taskId);
     if (task === undefined) return undefined;
     const execution = await this.getExecution(taskId);
+    const metrics = await this.getMetrics(taskId);
     return {
       task,
       ...(execution === undefined ? {} : { execution }),
       audit: await this.list(taskId),
       spans: await this.listSpans(taskId),
+      ...(metrics === undefined ? {} : { metrics }),
+    };
+  }
+
+  async saveMetrics(metrics: ExecutionMetrics): Promise<void> {
+    this.#database
+      .prepare(
+        `INSERT INTO execution_metrics
+          (task_id, agent_id, outcome, latency_ms, provider_id, model,
+           input_tokens, output_tokens, total_tokens, estimated_cost_usd,
+           cost_status, cost_reason, recorded_at, error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(task_id) DO UPDATE SET
+           agent_id = excluded.agent_id,
+           outcome = excluded.outcome,
+           latency_ms = excluded.latency_ms,
+           provider_id = excluded.provider_id,
+           model = excluded.model,
+           input_tokens = excluded.input_tokens,
+           output_tokens = excluded.output_tokens,
+           total_tokens = excluded.total_tokens,
+           estimated_cost_usd = excluded.estimated_cost_usd,
+           cost_status = excluded.cost_status,
+           cost_reason = excluded.cost_reason,
+           recorded_at = excluded.recorded_at,
+           error = excluded.error`,
+      )
+      .run(
+        metrics.taskId,
+        metrics.agentId,
+        metrics.outcome,
+        metrics.latencyMs,
+        metrics.providerId ?? null,
+        metrics.model ?? null,
+        metrics.usage?.inputTokens ?? null,
+        metrics.usage?.outputTokens ?? null,
+        metrics.usage?.totalTokens ?? null,
+        metrics.estimatedCostUsd ?? null,
+        metrics.costStatus,
+        metrics.costReason,
+        metrics.recordedAt,
+        metrics.error ?? null,
+      );
+  }
+
+  async getMetrics(taskId: string): Promise<ExecutionMetrics | undefined> {
+    const row = this.#database
+      .prepare("SELECT * FROM execution_metrics WHERE task_id = ?")
+      .get(taskId) as unknown as MetricsRow | undefined;
+    if (row === undefined) return undefined;
+    const usage =
+      row.input_tokens === null ||
+      row.output_tokens === null ||
+      row.total_tokens === null
+        ? undefined
+        : {
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+            totalTokens: row.total_tokens,
+          };
+    return {
+      taskId: row.task_id,
+      agentId: row.agent_id,
+      outcome: row.outcome,
+      latencyMs: row.latency_ms,
+      ...(row.provider_id === null ? {} : { providerId: row.provider_id }),
+      ...(row.model === null ? {} : { model: row.model }),
+      ...(usage === undefined ? {} : { usage }),
+      ...(row.estimated_cost_usd === null
+        ? {}
+        : { estimatedCostUsd: row.estimated_cost_usd }),
+      costStatus: row.cost_status,
+      costReason: row.cost_reason,
+      recordedAt: row.recorded_at,
+      ...(row.error === null ? {} : { error: row.error }),
     };
   }
 
@@ -414,6 +515,24 @@ export class SqliteStore
         ON trace_spans(trace_id, started_at);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (3, datetime('now'));
+      CREATE TABLE IF NOT EXISTS execution_metrics (
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+        agent_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        latency_ms INTEGER NOT NULL,
+        provider_id TEXT,
+        model TEXT,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        total_tokens INTEGER,
+        estimated_cost_usd REAL,
+        cost_status TEXT NOT NULL,
+        cost_reason TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        error TEXT
+      );
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (4, datetime('now'));
     `);
   }
 

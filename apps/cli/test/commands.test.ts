@@ -174,6 +174,17 @@ describe("renderHuman", () => {
                 status: "ok",
               },
             ],
+            metrics: {
+              outcome: "succeeded",
+              latencyMs: 1000,
+              usage: {
+                inputTokens: 10,
+                outputTokens: 5,
+                totalTokens: 15,
+              },
+              costStatus: "unavailable",
+              costReason: "No pricing policy.",
+            },
           },
         },
       },
@@ -184,5 +195,8 @@ describe("renderHuman", () => {
     expect(details).toContain("task.created");
     expect(details).toContain("Trace ID: 0123456789abcdef0123456789abcdef");
     expect(details).toContain("ok  conductor.task.execute");
+    expect(details).toContain("Latency: 1000 ms");
+    expect(details).toContain("Tokens: 15 total (10 input, 5 output)");
+    expect(details).toContain("Estimated cost: unavailable");
   });
 });

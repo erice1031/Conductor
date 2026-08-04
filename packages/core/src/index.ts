@@ -7,6 +7,8 @@ import type {
   Task,
   TaskExecution,
   ExecutionStore,
+  ExecutionMetricsStore,
+  ModelResult,
   TaskRouter,
   TaskStore,
   TraceSpan,
@@ -21,6 +23,7 @@ export interface ConductorDependencies {
   readonly audit?: AuditStore;
   readonly executions?: ExecutionStore;
   readonly traces?: TraceStore;
+  readonly metrics?: ExecutionMetricsStore;
   readonly now?: () => Date;
 }
 
@@ -32,6 +35,7 @@ export class Conductor {
   readonly #audit: AuditStore | undefined;
   readonly #executions: ExecutionStore | undefined;
   readonly #traces: TraceStore | undefined;
+  readonly #metrics: ExecutionMetricsStore | undefined;
   readonly #now: () => Date;
 
   constructor(dependencies: ConductorDependencies) {
@@ -44,6 +48,7 @@ export class Conductor {
     this.#audit = dependencies.audit;
     this.#executions = dependencies.executions;
     this.#traces = dependencies.traces;
+    this.#metrics = dependencies.metrics;
     this.#now = dependencies.now ?? (() => new Date());
   }
 
@@ -171,6 +176,14 @@ export class Conductor {
         "cancelled",
       );
       if (cancellation !== undefined) {
+        await this.#saveMetrics(
+          task.id,
+          agent.descriptor.id,
+          "cancelled",
+          startedAt,
+          completedAt,
+          output,
+        );
         await this.#record(task.id, "task.cancelled", {
           completedAfterRequest: true,
           effectsMayHaveOccurred: true,
@@ -179,6 +192,14 @@ export class Conductor {
           `Task ${task.id} was cancelled after the agent stopped; effects may have occurred.`,
         );
       }
+      await this.#saveMetrics(
+        task.id,
+        agent.descriptor.id,
+        "succeeded",
+        startedAt,
+        completedAt,
+        output,
+      );
       await this.#requireTransition(task.id, ["running"], "succeeded");
       await this.#record(task.id, "task.succeeded", {
         agentId: agent.descriptor.id,
@@ -188,6 +209,16 @@ export class Conductor {
       const current = await this.#requireTask(task.id);
       if (current.status === "cancelled") throw error;
       if (current.status === "cancellation_requested") {
+        const completedAt = this.#now().toISOString();
+        await this.#saveMetrics(
+          task.id,
+          agent.descriptor.id,
+          "cancelled",
+          startedAt,
+          completedAt,
+          undefined,
+          error,
+        );
         await this.#requireTransition(
           task.id,
           ["cancellation_requested"],
@@ -202,6 +233,16 @@ export class Conductor {
           { cause: error },
         );
       }
+      const completedAt = this.#now().toISOString();
+      await this.#saveMetrics(
+        task.id,
+        agent.descriptor.id,
+        "failed",
+        startedAt,
+        completedAt,
+        undefined,
+        error,
+      );
       await this.#requireTransition(task.id, ["running"], "failed");
       await this.#record(task.id, "task.failed", {
         error: error instanceof Error ? error.message : "Unknown error",
@@ -360,6 +401,55 @@ export class Conductor {
       throw error;
     }
   }
+
+  async #saveMetrics(
+    taskId: string,
+    agentId: string,
+    outcome: "succeeded" | "failed" | "cancelled",
+    startedAt: string,
+    completedAt: string,
+    output?: unknown,
+    error?: unknown,
+  ): Promise<void> {
+    if (this.#metrics === undefined) return;
+    const model = asModelResult(output);
+    await this.#metrics.saveMetrics({
+      taskId,
+      agentId,
+      outcome,
+      latencyMs: Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)),
+      ...(model === undefined
+        ? {}
+        : {
+            providerId: model.providerId,
+            model: model.model,
+            usage: model.usage,
+          }),
+      costStatus: "unavailable",
+      costReason:
+        "No provider pricing policy is configured for this execution.",
+      recordedAt: completedAt,
+      ...(error instanceof Error ? { error: error.message } : {}),
+    });
+  }
+}
+
+function asModelResult(value: unknown): ModelResult | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const candidate = value as Partial<ModelResult>;
+  const usage = candidate.usage;
+  if (
+    typeof candidate.providerId !== "string" ||
+    typeof candidate.model !== "string" ||
+    typeof usage !== "object" ||
+    usage === null ||
+    typeof usage.inputTokens !== "number" ||
+    typeof usage.outputTokens !== "number" ||
+    typeof usage.totalTokens !== "number"
+  ) {
+    return undefined;
+  }
+  return candidate as ModelResult;
 }
 
 export interface EngineeringWorkflowResult {

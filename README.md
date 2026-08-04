@@ -105,7 +105,8 @@ npm run conductor -- show <task-id>
 `tasks` returns the newest tasks first and accepts a limit from 1 through 200.
 `show` returns the task, its saved execution when present, and ordered audit
 events. It also displays the durable trace ID and task, routing, authorization,
-and agent spans. Both commands are read-only.
+and agent spans, plus execution outcome, latency, token use, and cost-estimation
+status. Both commands are read-only.
 
 ```bash
 npm run conductor -- cancel <task-id>
@@ -152,6 +153,12 @@ audit events and results, operator task-history inspection, exact-action
 interactive approvals, durable OpenTelemetry-compatible spans, and a
 subscription-authenticated Codex CLI planning adapter. No autonomous write tool
 execution is enabled.
+
+Execution accounting records latency and failures for every attempted agent run.
+When an agent returns normalized model usage, Conductor also stores input,
+output, and total tokens. Dollar cost remains explicitly unavailable until a
+provider/model pricing policy is configured; subscription usage is not assigned
+a fabricated per-token price.
 
 ## Security
 

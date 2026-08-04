@@ -42,7 +42,7 @@ and inspect a durable, attributable result after restart.
 - [x] Add tested project rules that forbid builder escalation into shared Git,
       deployment, remote access, and publication.
 - Produce artifacts and review evidence without automatic merge or deployment.
-- Record token use, latency, failures, and estimated cost.
+- [x] Record token use, latency, failures, and explicit cost-estimation status.
 
 Exit criterion: Conductor can prepare a reviewed local change and request
 approval for a draft pull request.

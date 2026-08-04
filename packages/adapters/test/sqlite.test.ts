@@ -74,6 +74,18 @@ describe("SqliteStore", () => {
     });
     await store.endSpan(child.spanId, "ok", { agentId: "planner" });
     await store.endSpan(root.spanId, "ok");
+    await store.saveMetrics({
+      taskId: task.id,
+      agentId: "planner",
+      outcome: "succeeded",
+      latencyMs: 1000,
+      providerId: "codex-cli",
+      model: "account-default",
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      costStatus: "unavailable",
+      costReason: "No pricing policy.",
+      recordedAt: "2026-08-04T00:00:01.000Z",
+    });
     store.close();
 
     const reopened = new SqliteStore(path);
@@ -106,6 +118,9 @@ describe("SqliteStore", () => {
     expect(details?.spans[0]?.spanId).toMatch(/^[0-9a-f]{16}$/);
     expect(details?.spans[1]?.parentSpanId).toBe(details?.spans[0]?.spanId);
     expect(details?.spans.every((span) => span.status === "ok")).toBe(true);
+    expect(details?.metrics?.latencyMs).toBe(1000);
+    expect(details?.metrics?.usage?.totalTokens).toBe(15);
+    expect(details?.metrics?.costStatus).toBe("unavailable");
     await expect(reopened.listTasks(0)).rejects.toThrow(
       "Task history limit must be between 1 and 200",
     );

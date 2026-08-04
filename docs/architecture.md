@@ -152,6 +152,11 @@ emits root execution spans with child routing, authorization, and agent spans.
 The contract remains independent of an SDK; a future OTLP adapter can translate
 these records into OpenTelemetry data without changing task logic.
 
+Execution metrics are transactional records keyed by task. They capture outcome,
+latency, provider/model identity, normalized token usage when supplied, and
+failure messages. Cost estimation has an explicit status and reason; absent
+pricing is represented as unavailable rather than zero.
+
 Operators can query recent tasks and retrieve a task with its execution and
 ordered audit trail through a provider-independent read contract. This view is
 read-only and uses transactional task state rather than memory or log files.

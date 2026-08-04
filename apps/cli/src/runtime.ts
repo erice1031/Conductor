@@ -127,6 +127,7 @@ export async function runCommand(
     audit: store,
     executions: store,
     traces: store,
+    metrics: store,
   });
 
   const suppliedGoal =

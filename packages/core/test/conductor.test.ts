@@ -7,6 +7,7 @@ import {
 import type {
   Agent,
   ApprovalProvider,
+  ExecutionMetrics,
   TaskExecution,
 } from "../../contracts/src/index.js";
 import { Conductor, EngineeringWorkflow } from "../src/index.js";
@@ -41,6 +42,89 @@ describe("Conductor", () => {
 
     expect(result.agentId).toBe("planner");
     expect((await tasks.get(task.id))?.status).toBe("succeeded");
+  });
+
+  it("records normalized model usage and latency", async () => {
+    let recorded: ExecutionMetrics | undefined;
+    const conductor = new Conductor({
+      agents: [
+        {
+          ...agent,
+          execute: async () => ({
+            providerId: "codex-cli",
+            model: "account-default",
+            responseId: "response-1",
+            output: "Done",
+            usage: {
+              inputTokens: 100,
+              outputTokens: 25,
+              totalTokens: 125,
+            },
+          }),
+        },
+      ],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks: new InMemoryTaskStore(),
+      metrics: {
+        saveMetrics: async (metrics) => {
+          recorded = metrics;
+        },
+        getMetrics: async () => recorded,
+      },
+    });
+    const task = await conductor.createTask({
+      goal: "Measure this",
+      capability: "planning",
+    });
+
+    await conductor.execute(task.id);
+
+    expect(recorded?.outcome).toBe("succeeded");
+    expect(recorded?.usage?.totalTokens).toBe(125);
+    expect(recorded?.providerId).toBe("codex-cli");
+    expect(recorded?.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(recorded?.costStatus).toBe("unavailable");
+  });
+
+  it("records failed execution metrics without inventing usage or cost", async () => {
+    let recorded: ExecutionMetrics | undefined;
+    const conductor = new Conductor({
+      agents: [
+        {
+          ...agent,
+          execute: async () => {
+            throw new Error("provider unavailable");
+          },
+        },
+      ],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks: new InMemoryTaskStore(),
+      metrics: {
+        saveMetrics: async (metrics) => {
+          recorded = metrics;
+        },
+        getMetrics: async () => recorded,
+      },
+    });
+    const task = await conductor.createTask({
+      goal: "Fail visibly",
+      capability: "planning",
+    });
+
+    await expect(conductor.execute(task.id)).rejects.toThrow(
+      "provider unavailable",
+    );
+
+    expect(recorded?.outcome).toBe("failed");
+    expect(recorded?.usage).toBeUndefined();
+    expect(recorded?.estimatedCostUsd).toBeUndefined();
+    expect(recorded?.error).toBe("provider unavailable");
   });
 
   it("requires approval for non-low-risk work", async () => {

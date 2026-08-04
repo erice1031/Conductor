@@ -89,6 +89,26 @@ export interface ModelResult {
   readonly usage: ModelUsage;
 }
 
+export interface ExecutionMetrics {
+  readonly taskId: TaskId;
+  readonly agentId: AgentId;
+  readonly outcome: "succeeded" | "failed" | "cancelled";
+  readonly latencyMs: number;
+  readonly providerId?: string;
+  readonly model?: string;
+  readonly usage?: ModelUsage;
+  readonly estimatedCostUsd?: number;
+  readonly costStatus: "estimated" | "unavailable";
+  readonly costReason: string;
+  readonly recordedAt: string;
+  readonly error?: string;
+}
+
+export interface ExecutionMetricsStore {
+  saveMetrics(metrics: ExecutionMetrics): Promise<void>;
+  getMetrics(taskId: TaskId): Promise<ExecutionMetrics | undefined>;
+}
+
 export interface AuditEvent {
   readonly id: string;
   readonly taskId: TaskId;
@@ -156,6 +176,7 @@ export interface TaskDetails {
   readonly execution?: TaskExecution;
   readonly audit: readonly AuditEvent[];
   readonly spans: readonly TraceSpan[];
+  readonly metrics?: ExecutionMetrics;
 }
 
 export interface TaskQueryStore {

@@ -62,6 +62,7 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     const execution = asRecord(details.execution);
     const audit = Array.isArray(details.audit) ? details.audit : [];
     const spans = Array.isArray(details.spans) ? details.spans : [];
+    const metrics = asRecord(details.metrics);
     const lines = [
       `Task: ${stringValue(task.id)}`,
       `Status: ${stringValue(task.status)}`,
@@ -78,6 +79,25 @@ export function renderHuman(command: CliCommand, value: unknown): string {
         "",
         "Result:",
         outputText(execution.output),
+      );
+    }
+    if (Object.keys(metrics).length > 0) {
+      const usage = asRecord(metrics.usage);
+      lines.push(
+        "",
+        "Metrics:",
+        `  Outcome: ${stringValue(metrics.outcome)}`,
+        `  Latency: ${numberValue(metrics.latencyMs)} ms`,
+      );
+      if (Object.keys(usage).length > 0) {
+        lines.push(
+          `  Tokens: ${numberValue(usage.totalTokens)} total (${numberValue(usage.inputTokens)} input, ${numberValue(usage.outputTokens)} output)`,
+        );
+      }
+      lines.push(
+        metrics.costStatus === "estimated"
+          ? `  Estimated cost: $${numberValue(metrics.estimatedCostUsd).toFixed(6)}`
+          : `  Estimated cost: unavailable (${stringValue(metrics.costReason)})`,
       );
     }
     lines.push("", "Trace:");
@@ -146,4 +166,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function stringValue(value: unknown, fallback = "unknown"): string {
   return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+function numberValue(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
