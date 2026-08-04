@@ -49,6 +49,26 @@ describe("parseCommand", () => {
       title: "Add the feature",
       json: false,
     });
+    expect(
+      parseCommand([
+        "remember",
+        "operator-decision",
+        "Use",
+        "PostgreSQL",
+        "in",
+        "production",
+      ]),
+    ).toEqual({
+      kind: "remember",
+      source: "operator-decision",
+      content: "Use PostgreSQL in production",
+      json: false,
+    });
+    expect(parseCommand(["recall", "production", "database"])).toEqual({
+      kind: "recall",
+      query: "production database",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -76,6 +96,10 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["propose-pr", "builder-1"])).toThrow(
       "propose-pr requires a builder task ID, base branch, and title",
     );
+    expect(() => parseCommand(["remember", "source-only"])).toThrow(
+      "remember requires a provenance source and content",
+    );
+    expect(() => parseCommand(["recall"])).toThrow("recall requires a query");
   });
 
   it("parses durable task history commands", () => {
@@ -144,6 +168,44 @@ describe("renderHuman", () => {
     expect(rendered).toContain("Base: main");
     expect(rendered).toContain("Head: conductor/feature");
     expect(rendered).toContain("No pull request was created or published.");
+  });
+
+  it("renders provenance-first memory writes and recall", () => {
+    expect(
+      renderHuman(
+        {
+          kind: "remember",
+          source: "operator",
+          content: "Use PostgreSQL",
+          json: false,
+        },
+        {
+          result: {
+            output: { id: "memory-1", contentSha256: "abc123" },
+          },
+        },
+      ),
+    ).toContain("Knowledge stored with provenance.");
+
+    const recalled = renderHuman(
+      { kind: "recall", query: "PostgreSQL", json: false },
+      {
+        result: {
+          output: [
+            {
+              score: 1,
+              entry: {
+                id: "memory-1",
+                content: "Use PostgreSQL",
+                provenance: { source: "operator" },
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(recalled).toContain("1.00  memory-1  operator");
+    expect(recalled).toContain("Use PostgreSQL");
   });
 
   it("renders an empty workspace inventory concisely", () => {

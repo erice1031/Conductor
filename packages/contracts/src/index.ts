@@ -202,9 +202,34 @@ export interface ApprovalProvider {
   request(request: ApprovalRequest): Promise<ApprovalDecision>;
 }
 
+export interface MemoryProvenance {
+  readonly source: string;
+  readonly sourceUri?: string;
+  readonly capturedAt: string;
+  readonly taskId?: TaskId;
+}
+
+export interface MemoryEntry {
+  readonly id: string;
+  readonly content: string;
+  readonly contentSha256: string;
+  readonly provenance: MemoryProvenance;
+  readonly createdAt: string;
+}
+
+export interface NewMemoryEntry {
+  readonly content: string;
+  readonly provenance: MemoryProvenance;
+}
+
+export interface MemorySearchResult {
+  readonly entry: MemoryEntry;
+  readonly score: number;
+}
+
 export interface MemoryProvider {
-  search(query: string, limit?: number): Promise<readonly unknown[]>;
-  remember(entry: unknown): Promise<void>;
+  search(query: string, limit?: number): Promise<readonly MemorySearchResult[]>;
+  remember(entry: NewMemoryEntry): Promise<MemoryEntry>;
 }
 
 export interface ModelProvider {

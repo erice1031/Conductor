@@ -177,6 +177,20 @@ output, and total tokens. Dollar cost remains explicitly unavailable until a
 provider/model pricing policy is configured; subscription usage is not assigned
 a fabricated per-token price.
 
+Shared memory is stored separately in `brain/memory.sqlite`. Ingestion requires
+interactive approval and mandatory provenance:
+
+```bash
+npm run conductor -- remember operator-decision \
+  "Use PostgreSQL for transactional production state"
+npm run conductor -- recall "production database"
+```
+
+The task database receives only a content digest, never the knowledge text. Each
+memory entry records its source, capture time, originating task, and SHA-256
+content digest. Recall is read-only and returns ranked entries with their
+provenance.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

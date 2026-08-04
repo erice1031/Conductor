@@ -1,6 +1,7 @@
 {
   "version": 1,
   "databasePath": "./brain/conductor.sqlite",
+  "memoryPath": "./brain/memory.sqlite",
   "workspaceRoot": "./workspaces",
   "artifactRoot": "./brain/artifacts",
   "codex": {
@@ -59,6 +60,16 @@
       {
         "capability": "draft_pr_proposal",
         "agentId": "draft-pr-proposal",
+        "priority": 100
+      },
+      {
+        "capability": "memory_remember",
+        "agentId": "shared-memory",
+        "priority": 100
+      },
+      {
+        "capability": "memory_recall",
+        "agentId": "shared-memory",
         "priority": 100
       }
     ]

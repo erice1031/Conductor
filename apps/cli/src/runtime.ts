@@ -5,7 +5,9 @@ import {
   CodexCliPlanningAgent,
   FileArtifactStore,
   GitWorktreeWorkspaceProvider,
+  MemoryAgent,
   SqliteStore,
+  SqliteMemoryStore,
   TaskQueryAgent,
   WorkspaceLifecycleAgent,
   loadConfiguration,
@@ -45,6 +47,8 @@ export async function runCommand(
   const acceptMode = parsed.kind === "accept";
   const discardMode = parsed.kind === "discard";
   const proposePrMode = parsed.kind === "propose-pr";
+  const rememberMode = parsed.kind === "remember";
+  const recallMode = parsed.kind === "recall";
   const sourceTaskId = reviewMode ? parsed.taskId : undefined;
   const workspaceTaskId =
     inspectMode || acceptMode || discardMode ? parsed.taskId : undefined;
@@ -52,6 +56,7 @@ export async function runCommand(
   const cancellationTaskId = cancelMode ? parsed.taskId : undefined;
   const branch = acceptMode ? parsed.branch : undefined;
   const store = new SqliteStore(configuration.databasePath);
+  const memory = new SqliteMemoryStore(configuration.memoryPath);
   const artifacts = new FileArtifactStore(configuration.artifactRoot);
   const worktrees = new GitWorktreeWorkspaceProvider(
     process.cwd(),
@@ -129,6 +134,10 @@ export async function runCommand(
     artifacts,
     async (taskId) => await store.getLatestReview(taskId),
   );
+  const sharedMemory = new MemoryAgent(memory);
+  const memoryContentSha256 = rememberMode
+    ? sharedMemory.stage(parsed.content)
+    : undefined;
   const conductor = new Conductor({
     agents: [
       planner,
@@ -137,6 +146,7 @@ export async function runCommand(
       workspaceManager,
       taskQuery,
       draftPrProposal,
+      sharedMemory,
     ],
     approvals: new InteractiveApprovalProvider(),
     router: new DeterministicTaskRouter(configuration.routing.rules),
@@ -171,7 +181,11 @@ export async function runCommand(
                   ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
                   : proposePrMode
                     ? `Approve draft pull request '${parsed.title}' from builder ${parsed.taskId} into ${parsed.baseBranch}`
-                    : suppliedGoal || "Plan the Conductor MVP";
+                    : rememberMode
+                      ? `Remember approved knowledge from ${parsed.source}`
+                      : recallMode
+                        ? `Recall shared memory for '${parsed.query}'`
+                        : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
@@ -192,7 +206,11 @@ export async function runCommand(
                     ? "workspace_discard"
                     : proposePrMode
                       ? "draft_pr_proposal"
-                      : "planning";
+                      : rememberMode
+                        ? "memory_remember"
+                        : recallMode
+                          ? "memory_recall"
+                          : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (cancelMode) {
     const cancellation = await conductor.cancelTask(
@@ -258,7 +276,9 @@ export async function runCommand(
       risk:
         buildMode || acceptMode || discardMode || proposePrMode
           ? "high"
-          : "low",
+          : rememberMode
+            ? "medium"
+            : "low",
       metadata: buildMode
         ? { effects: ["create_detached_worktree", "write_workspace_files"] }
         : reviewMode
@@ -305,13 +325,26 @@ export async function runCommand(
                             "no_publication",
                           ],
                         }
-                      : {},
+                      : rememberMode
+                        ? {
+                            source: parsed.source,
+                            contentSha256: memoryContentSha256,
+                            effects: ["persist_shared_memory"],
+                          }
+                        : recallMode
+                          ? {
+                              query: parsed.query,
+                              limit: 10,
+                              effects: ["read_shared_memory"],
+                            }
+                          : {},
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };
   }
 
   store.close();
+  memory.close();
   return {
     mode: localDemo ? "local-demo" : "codex-cli",
     ...response,

@@ -51,7 +51,7 @@ approval for a draft pull request.
 
 ## Milestone 3 — Shared memory
 
-- Implement the memory ingestion and retrieval contract with provenance.
+- [x] Implement memory ingestion and retrieval with mandatory provenance.
 - Evaluate GBrain against a smaller PostgreSQL/pgvector baseline.
 - Add retention, redaction, contradiction, and deletion workflows.
 - Store approved decisions and retrieve them during task planning.

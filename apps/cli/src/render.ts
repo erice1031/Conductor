@@ -159,6 +159,30 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       "No pull request was created or published.",
     ].join("\n");
   }
+  if (command.kind === "remember") {
+    const entry = asRecord(result.output);
+    return [
+      `Memory: ${stringValue(entry.id)}`,
+      `SHA-256: ${stringValue(entry.contentSha256)}`,
+      `Source: ${command.source}`,
+      "Knowledge stored with provenance.",
+    ].join("\n");
+  }
+  if (command.kind === "recall") {
+    const matches = Array.isArray(result.output) ? result.output : [];
+    if (matches.length === 0) return "No matching shared memory.";
+    return matches
+      .map((match) => {
+        const result_ = asRecord(match);
+        const entry = asRecord(result_.entry);
+        const provenance = asRecord(entry.provenance);
+        return [
+          `${numberValue(result_.score).toFixed(2)}  ${stringValue(entry.id)}  ${stringValue(provenance.source)}`,
+          `  ${stringValue(entry.content)}`,
+        ].join("\n");
+      })
+      .join("\n");
+  }
   return [
     `Task: ${stringValue(result.taskId)}`,
     `Agent: ${stringValue(result.agentId)}`,

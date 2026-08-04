@@ -26,6 +26,12 @@ export type CliCommand =
           readonly baseBranch: string;
           readonly title: string;
         }
+      | {
+          readonly kind: "remember";
+          readonly source: string;
+          readonly content: string;
+        }
+      | { readonly kind: "recall"; readonly query: string }
     ) & {
       readonly json: boolean;
       readonly idempotencyKey?: string;
@@ -139,6 +145,22 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         title: values.slice(2).join(" "),
         ...options,
       };
+    case "remember":
+      if (values.length < 2) {
+        throw new Error("remember requires a provenance source and content.");
+      }
+      return {
+        kind: "remember",
+        source: values[0]!,
+        content: values.slice(1).join(" "),
+        ...options,
+      };
+    case "recall":
+      return {
+        kind: "recall",
+        query: requireJoined(values, "recall requires a query."),
+        ...options,
+      };
     default:
       return { kind: "plan", goal: args.join(" "), ...options };
   }
@@ -218,6 +240,8 @@ Usage:
   conductor discard <task-id>           Delete a workspace and its changes
   conductor propose-pr <id> <base> <title>
                                          Approve an exact draft PR proposal
+  conductor remember <source> <content>  Store approved knowledge with provenance
+  conductor recall <query>               Search shared memory
 
 Options:
   --json                                Emit machine-readable JSON

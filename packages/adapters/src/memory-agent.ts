@@ -1,0 +1,72 @@
+import { createHash } from "node:crypto";
+import type {
+  Agent,
+  AgentDescriptor,
+  MemoryProvider,
+  Task,
+} from "@conductor/contracts";
+
+export class MemoryAgent implements Agent {
+  readonly descriptor: AgentDescriptor = {
+    id: "shared-memory",
+    name: "Provenance-first shared memory",
+    capabilities: ["memory_remember", "memory_recall"],
+    providerId: "sqlite-memory",
+  };
+  readonly #memory: MemoryProvider;
+  readonly #now: () => Date;
+  readonly #staged = new Map<string, string>();
+
+  constructor(memory: MemoryProvider, now: () => Date = () => new Date()) {
+    this.#memory = memory;
+    this.#now = now;
+  }
+
+  stage(content: string): string {
+    const normalized = content.trim();
+    if (normalized.length === 0) throw new Error("Memory content is required.");
+    const sha256 = createHash("sha256").update(normalized).digest("hex");
+    this.#staged.set(sha256, normalized);
+    return sha256;
+  }
+
+  async execute(task: Task): Promise<unknown> {
+    if (task.capability === "memory_remember") {
+      const contentSha256 = readString(task, "contentSha256");
+      const content = this.#staged.get(contentSha256);
+      if (content === undefined) {
+        throw new Error(
+          "Approved memory content is no longer staged in this process.",
+        );
+      }
+      const entry = await this.#memory.remember({
+        content,
+        provenance: {
+          source: readString(task, "source"),
+          ...(typeof task.metadata.sourceUri === "string"
+            ? { sourceUri: task.metadata.sourceUri }
+            : {}),
+          capturedAt: this.#now().toISOString(),
+          taskId: task.id,
+        },
+      });
+      this.#staged.delete(contentSha256);
+      return entry;
+    }
+    if (task.capability === "memory_recall") {
+      return await this.#memory.search(
+        readString(task, "query"),
+        typeof task.metadata.limit === "number" ? task.metadata.limit : 10,
+      );
+    }
+    throw new Error(`Unsupported memory capability: ${task.capability}`);
+  }
+}
+
+function readString(task: Task, key: string): string {
+  const value = task.metadata[key];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(`Memory task is missing ${key}.`);
+  }
+  return value;
+}

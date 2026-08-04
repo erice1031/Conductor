@@ -132,6 +132,13 @@ policies. GBrain is an initial candidate adapter, not a source of truth for task
 state. Operational state belongs in the task store; knowledge belongs in memory.
 Every retrieved item must retain provenance.
 
+The first memory adapter uses a dedicated SQLite database, separate from
+transactional task state. Approved content is staged only in the active process;
+the task record contains its digest rather than the content. Stored entries
+include source, capture time, originating task, and content hash. Retrieval is a
+bounded lexical baseline whose typed contract can later support vector or graph
+backends.
+
 ## Observability
 
 Every execution will emit a trace containing:
