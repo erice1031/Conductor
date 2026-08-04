@@ -19,6 +19,7 @@ export * from "./config.js";
 export * from "./file-artifacts.js";
 export * from "./git-worktree.js";
 export * from "./memory-agent.js";
+export * from "./memory-evaluation.js";
 export * from "./pull-request-agent.js";
 export * from "./sqlite.js";
 export * from "./sqlite-memory.js";

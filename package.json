@@ -16,6 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
+    "memory:eval": "tsx scripts/evaluate-memory.ts",
     "policy:check": "node scripts/check-execpolicy.mjs",
     "start": "node apps/cli/dist/index.js",
     "test": "vitest run",

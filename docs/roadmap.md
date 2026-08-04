@@ -52,7 +52,9 @@ approval for a draft pull request.
 ## Milestone 3 — Shared memory
 
 - [x] Implement memory ingestion and retrieval with mandatory provenance.
-- Evaluate GBrain against a smaller PostgreSQL/pgvector baseline.
+- [x] Define a reproducible GBrain versus PostgreSQL/pgvector evaluation rubric
+      and executable lexical baseline.
+- Run live GBrain and PostgreSQL/pgvector adapters against the shared benchmark.
 - Add retention, redaction, contradiction, and deletion workflows.
 - Store approved decisions and retrieve them during task planning.
 
