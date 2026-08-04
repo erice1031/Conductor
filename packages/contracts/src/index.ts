@@ -299,7 +299,7 @@ export interface RoutingRecommendation {
 
 export interface RoutingPolicyVersion {
   readonly version: number;
-  readonly status: "staged";
+  readonly status: "staged" | "active" | "superseded" | "rolled_back";
   readonly capability: string;
   readonly providerId: string;
   readonly agentId: AgentId;
@@ -307,6 +307,8 @@ export interface RoutingPolicyVersion {
   readonly sourceActionId: string;
   readonly createdBy: string;
   readonly createdAt: string;
+  readonly activatedAt?: string;
+  readonly rolledBackAt?: string;
 }
 
 export interface MissionControlQueryStore {
@@ -347,6 +349,8 @@ export type ControlActionType =
   | "task_retry"
   | "task_replay"
   | "routing_policy_stage"
+  | "routing_policy_activate"
+  | "routing_policy_rollback"
   | "workflow_pause"
   | "workflow_resume";
 export type ControlActionStatus =

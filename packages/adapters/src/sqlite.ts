@@ -153,6 +153,8 @@ interface RoutingPolicyVersionRow {
   source_action_id: string;
   created_by: string;
   created_at: string;
+  activated_at: string | null;
+  rolled_back_at: string | null;
 }
 
 export class SqliteStore
@@ -643,6 +645,10 @@ export class SqliteStore
       sourceActionId: row.source_action_id,
       createdBy: row.created_by,
       createdAt: row.created_at,
+      ...(row.activated_at === null ? {} : { activatedAt: row.activated_at }),
+      ...(row.rolled_back_at === null
+        ? {}
+        : { rolledBackAt: row.rolled_back_at }),
     }));
   }
 
@@ -1655,10 +1661,35 @@ export class SqliteStore
         evidence TEXT NOT NULL,
         source_action_id TEXT NOT NULL UNIQUE REFERENCES control_actions(id),
         created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        activated_at TEXT,
+        rolled_back_at TEXT
       );
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (13, datetime('now'));
+    `);
+    const routingPolicyColumns = this.#database
+      .prepare("PRAGMA table_info(routing_policy_versions)")
+      .all() as unknown as { name: string }[];
+    if (
+      !routingPolicyColumns.some((column) => column.name === "activated_at")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE routing_policy_versions ADD COLUMN activated_at TEXT;",
+      );
+    }
+    if (
+      !routingPolicyColumns.some((column) => column.name === "rolled_back_at")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE routing_policy_versions ADD COLUMN rolled_back_at TEXT;",
+      );
+    }
+    this.#database.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS routing_policy_active_capability
+        ON routing_policy_versions(capability) WHERE status = 'active';
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (14, datetime('now'));
     `);
   }
 
@@ -1751,6 +1782,25 @@ export class SqliteStore
       ) {
         throw new Error(
           `Routing target ${targetId} is not the current evidence-backed candidate.`,
+        );
+      }
+      return;
+    }
+    if (
+      type === "routing_policy_activate" ||
+      type === "routing_policy_rollback"
+    ) {
+      const version = parseRoutingPolicyVersion(targetId);
+      const policy = this.#database
+        .prepare("SELECT status FROM routing_policy_versions WHERE version = ?")
+        .get(version) as { status: RoutingPolicyVersion["status"] } | undefined;
+      if (policy === undefined) {
+        throw new Error(`Routing policy version ${version} was not found.`);
+      }
+      const required = type === "routing_policy_activate" ? "staged" : "active";
+      if (policy.status !== required) {
+        throw new Error(
+          `Routing policy version ${version} must be ${required}, not ${policy.status}.`,
         );
       }
       return;
@@ -1959,6 +2009,51 @@ export class SqliteStore
         );
       return { resultPolicyVersion };
     }
+    if (type === "routing_policy_activate") {
+      const version = parseRoutingPolicyVersion(targetId);
+      const policy = this.#database
+        .prepare(
+          "SELECT capability, status FROM routing_policy_versions WHERE version = ?",
+        )
+        .get(version) as
+        | { capability: string; status: RoutingPolicyVersion["status"] }
+        | undefined;
+      if (policy?.status !== "staged") {
+        throw new Error(
+          `Routing policy version ${version} is not eligible to activate.`,
+        );
+      }
+      this.#database
+        .prepare(
+          `UPDATE routing_policy_versions SET status = 'superseded'
+           WHERE capability = ? AND status = 'active'`,
+        )
+        .run(policy.capability);
+      this.#database
+        .prepare(
+          `UPDATE routing_policy_versions
+           SET status = 'active', activated_at = ?
+           WHERE version = ? AND status = 'staged'`,
+        )
+        .run(timestamp, version);
+      return { resultPolicyVersion: version };
+    }
+    if (type === "routing_policy_rollback") {
+      const version = parseRoutingPolicyVersion(targetId);
+      const result = this.#database
+        .prepare(
+          `UPDATE routing_policy_versions
+           SET status = 'rolled_back', rolled_back_at = ?
+           WHERE version = ? AND status = 'active'`,
+        )
+        .run(timestamp, version);
+      if (result.changes !== 1) {
+        throw new Error(
+          `Routing policy version ${version} is not eligible to roll back.`,
+        );
+      }
+      return { resultPolicyVersion: version };
+    }
     if (type === "workflow_pause") {
       const result = this.#database
         .prepare(
@@ -2079,6 +2174,10 @@ function controlActionSummary(
       return `Replay stored execution evidence for task ${targetId} without invoking an agent.`;
     case "routing_policy_stage":
       return `Stage routing policy ${targetId} as a new inactive version. This does not change active routing.`;
+    case "routing_policy_activate":
+      return `Activate routing policy version ${targetId} for future Conductor process starts. Running processes are unchanged.`;
+    case "routing_policy_rollback":
+      return `Roll back routing policy version ${targetId} to the configured baseline for future process starts.`;
     case "workflow_pause":
       return `Pause workflow ${targetId} after allowing running steps to drain.`;
     case "workflow_resume":
@@ -2129,6 +2228,14 @@ function parseRoutingPolicyTarget(targetId: string): {
     throw new Error("Routing policy target must be capability/provider/agent.");
   }
   return { capability, providerId, agentId };
+}
+
+function parseRoutingPolicyVersion(targetId: string): number {
+  const version = Number(targetId);
+  if (!Number.isInteger(version) || version < 2) {
+    throw new Error("Routing policy version must be an integer of at least 2.");
+  }
+  return version;
 }
 
 function toNotification(row: {

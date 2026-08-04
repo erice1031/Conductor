@@ -243,6 +243,14 @@ configuration or the live router. The runtime records the configured
 `routing.policyVersion`; activation and rollback remain separate control
 operations.
 
+Activation and rollback use independent two-phase actions. At activation, any
+older active overlay for the same capability becomes superseded. The CLI reads
+active overlays once at startup, validates that every referenced agent is
+registered, and builds a deterministic rule set plus a composite policy version.
+Running processes never hot-reload routing. Rolling back an active overlay marks
+it rolled back, so the next process start returns that capability to the
+configured baseline.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

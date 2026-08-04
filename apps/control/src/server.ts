@@ -249,6 +249,8 @@ function isControlActionType(value: unknown): value is ControlActionType {
     value === "task_retry" ||
     value === "task_replay" ||
     value === "routing_policy_stage" ||
+    value === "routing_policy_activate" ||
+    value === "routing_policy_rollback" ||
     value === "workflow_pause" ||
     value === "workflow_resume"
   );

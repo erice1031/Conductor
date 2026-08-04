@@ -274,6 +274,30 @@ describe("SqliteStore", () => {
         sourceActionId: proposal.action.id,
       }),
     ]);
+    const activation = await store.proposeControlAction(
+      "routing_policy_activate",
+      "2",
+      "operator",
+    );
+    await store.confirmControlAction(
+      activation.action.id,
+      activation.confirmationPhrase,
+    );
+    expect(await store.listRoutingPolicyVersions(10)).toEqual([
+      expect.objectContaining({ version: 2, status: "active" }),
+    ]);
+    const rollback = await store.proposeControlAction(
+      "routing_policy_rollback",
+      "2",
+      "operator",
+    );
+    await store.confirmControlAction(
+      rollback.action.id,
+      rollback.confirmationPhrase,
+    );
+    expect(await store.listRoutingPolicyVersions(10)).toEqual([
+      expect.objectContaining({ version: 2, status: "rolled_back" }),
+    ]);
     await expect(
       store.proposeControlAction(
         "routing_policy_stage",

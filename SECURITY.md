@@ -46,6 +46,12 @@ confirmation as other Mission Control controls. The candidate is revalidated at
 confirmation time and stored as inactive evidence. Staging must not edit the
 configuration file or change the router used by a running process.
 
+Activation and rollback require their own exact-confirmation actions. Active
+overlays are loaded only at process start, and startup must fail closed when a
+referenced agent is unavailable. Never hot-reload routing into an executing
+process. Rollback returns the capability to the reviewed configuration baseline
+on the next start.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

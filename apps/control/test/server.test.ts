@@ -345,5 +345,32 @@ describe("MissionControlServer", () => {
         agentId: "recommended-cli-planner",
       }),
     ]);
+    const activationProposalResponse = await fetch(`${base}/api/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "routing_policy_activate",
+        targetId: "2",
+      }),
+    });
+    const activationProposal = (await activationProposalResponse.json()) as {
+      action: { id: string };
+      confirmationPhrase: string;
+    };
+    expect(
+      await fetch(
+        `${base}/api/actions/${activationProposal.action.id}/confirm`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            confirmationPhrase: activationProposal.confirmationPhrase,
+          }),
+        },
+      ),
+    ).toHaveProperty("status", 200);
+    expect(await store.listRoutingPolicyVersions(10)).toEqual([
+      expect.objectContaining({ version: 2, status: "active" }),
+    ]);
   });
 });

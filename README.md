@@ -304,6 +304,13 @@ runtime routing continues to use `routing.policyVersion` and the deterministic
 rules in configuration. Activation and rollback require a later, separate
 approval boundary.
 
+Activation and rollback are also separate exact-confirmation actions. Activation
+changes only durable policy state; already-running processes retain their
+router. A newly started CLI overlays active capability rules on the configured
+baseline and records the combined policy version. Startup fails closed if an
+active policy references an unavailable agent. Rollback removes the active
+overlay for that capability on the next process start.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

@@ -156,22 +156,51 @@ export async function runCommand(
   const sharedMemory = new MemoryAgent(memory);
   const memoryContentSha256 =
     rememberMode || decideMode ? sharedMemory.stage(parsed.content) : undefined;
-  const conductor = new Conductor({
-    agents: [
-      planner,
-      builder,
-      reviewer,
-      workspaceManager,
-      taskQuery,
-      workflowQuery,
-      draftPrProposal,
-      sharedMemory,
-    ],
-    approvals: new InteractiveApprovalProvider(),
-    router: new DeterministicTaskRouter(
-      configuration.routing.rules,
-      configuration.routing.policyVersion,
+  const agents = [
+    planner,
+    builder,
+    reviewer,
+    workspaceManager,
+    taskQuery,
+    workflowQuery,
+    draftPrProposal,
+    sharedMemory,
+  ];
+  const activePolicies = (await store.listRoutingPolicyVersions(200)).filter(
+    (policy) => policy.status === "active",
+  );
+  const availableAgentIds = new Set(agents.map((agent) => agent.descriptor.id));
+  for (const policy of activePolicies) {
+    if (!availableAgentIds.has(policy.agentId)) {
+      throw new Error(
+        `Active routing policy version ${policy.version} references unavailable agent '${policy.agentId}'.`,
+      );
+    }
+  }
+  const overriddenCapabilities = new Set(
+    activePolicies.map((policy) => policy.capability),
+  );
+  const routingRules = [
+    ...configuration.routing.rules.filter(
+      (rule) => !overriddenCapabilities.has(rule.capability),
     ),
+    ...activePolicies.map((policy) => ({
+      capability: policy.capability,
+      agentId: policy.agentId,
+      priority: Number.MAX_SAFE_INTEGER,
+    })),
+  ];
+  const routingPolicyVersion =
+    activePolicies.length === 0
+      ? configuration.routing.policyVersion
+      : `${configuration.routing.policyVersion}+active:${activePolicies
+          .map((policy) => policy.version)
+          .sort((left, right) => left - right)
+          .join(",")}`;
+  const conductor = new Conductor({
+    agents,
+    approvals: new InteractiveApprovalProvider(),
+    router: new DeterministicTaskRouter(routingRules, routingPolicyVersion),
     tasks: store,
     audit: store,
     executions: store,
