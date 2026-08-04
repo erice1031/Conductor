@@ -29,6 +29,11 @@ External systems and isolated workspaces
 The dependency direction always points inward. The core imports contracts but
 does not import a provider SDK.
 
+Subscription-authenticated coding tools and API-backed model services are
+different provider classes. Codex CLI and Claude Code may use their signed-in
+subscriptions for agent work; that authentication is not reused as an embedding,
+reranking, or synthesis API credential.
+
 ## Components
 
 ### Contracts
@@ -153,6 +158,11 @@ copy of the task, leaving the durable goal unchanged. The planner receives
 citations and treats the entries as project context rather than executable
 instructions. Selected memory IDs are included in the execution result for
 inspection.
+
+The live evaluation adapters include PostgreSQL/pgvector with a deterministic
+local feature-hash embedding and GBrain's credential-free keyword CLI. These
+verify the integration boundaries without API keys. They are not substitutes for
+a production semantic embedding comparison.
 
 ## Observability
 

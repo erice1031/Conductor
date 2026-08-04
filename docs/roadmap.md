@@ -54,7 +54,10 @@ approval for a draft pull request.
 - [x] Implement memory ingestion and retrieval with mandatory provenance.
 - [x] Define a reproducible GBrain versus PostgreSQL/pgvector evaluation rubric
       and executable lexical baseline.
-- Run live GBrain and PostgreSQL/pgvector adapters against the shared benchmark.
+- [x] Run live credential-free GBrain and PostgreSQL/pgvector adapters against
+      the shared benchmark.
+- Run a production semantic benchmark with a pinned embedding model and repeated
+  measurements.
 - [x] Add retention, redaction, contradiction, and deletion workflows.
 - [x] Store approved decisions and retrieve them during task planning.
 

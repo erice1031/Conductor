@@ -4,8 +4,9 @@
 
 Use PostgreSQL with pgvector as the preferred **baseline to implement and
 measure first**. Keep GBrain as a candidate optional adapter for enriched,
-agent-facing knowledge work. This is an architecture recommendation, not a
-performance verdict: neither backend has yet run Conductor's benchmark.
+agent-facing knowledge work. Both live integrations now run, but the first
+credential-free results are an adapter validation—not a production performance
+verdict.
 
 Transactional tasks, approvals, audits, and execution state remain outside both
 shared-memory implementations.
@@ -60,8 +61,33 @@ Run the current harness with:
 npm run memory:eval
 ```
 
-The current executable result covers only Conductor's SQLite lexical store and
-serves as a harness smoke test.
+The SQLite command remains the fast harness smoke test. Run the live,
+credential-free integrations with:
+
+```sh
+npm run memory:eval:live
+```
+
+## First live integration result
+
+Environment on 2026-08-04:
+
+- PostgreSQL 17.10 with pgvector 0.8.6;
+- GBrain 0.42.72.1 backed by the isolated PostgreSQL database;
+- four documents and four queries, with `k = 3`; and
+- one measured run, without warm-up.
+
+| Provider mode            | Precision@3 | Recall@3 |  MRR | Provenance | Ingest total | Query total |
+| ------------------------ | ----------: | -------: | ---: | ---------: | -----------: | ----------: |
+| pgvector feature hashing |       0.333 |    1.000 | 1.00 |      1.000 |       3.0 ms |      3.5 ms |
+| GBrain keyword CLI       |       0.875 |    1.000 | 1.00 |      1.000 |    2391.5 ms |   1970.2 ms |
+
+The pgvector mode uses deterministic 128-dimensional feature hashing, not a
+production embedding model. GBrain uses full-text search, not its hybrid vector,
+reranking, synthesis, or graph capabilities. GBrain latency also includes a new
+CLI process for every operation. These numbers confirm working integrations and
+correct ranking on the tiny fixture; they do not support choosing a semantic
+retrieval winner.
 
 ## Adoption gate
 
@@ -73,6 +99,9 @@ Do not select a production memory backend until both live adapters:
 - expose enough health and latency data for operations;
 - keep credentials outside repository configuration; and
 - leave task and approval state independent.
+
+The live integration gate is satisfied. The production semantic-search gate
+remains open.
 
 ## Primary sources
 
