@@ -421,4 +421,58 @@ describe("SqliteStore", () => {
     ).rejects.toThrow("cannot be automatically retried");
     store.close();
   });
+
+  it("atomically reserves and settles durable scoped budgets", async () => {
+    const store = new SqliteStore(":memory:");
+    const first = (
+      await store.create({ goal: "First", capability: "planning" })
+    ).task;
+    const second = (
+      await store.create({ goal: "Second", capability: "planning" })
+    ).task;
+    await store.reserveBudget(first.id, [
+      {
+        kind: "agent",
+        id: "planner",
+        limit: { maxExecutions: 1, maxTokens: 100 },
+      },
+      {
+        kind: "provider",
+        id: "codex-cli",
+        limit: { maxExecutions: 10 },
+      },
+    ]);
+    await store.settleBudget(first.id, 75, 1_250);
+    expect(await store.listBudgetCharges(first.id)).toEqual([
+      expect.objectContaining({
+        kind: "agent",
+        scopeId: "planner",
+        tokens: 75,
+        durationMs: 1_250,
+      }),
+      expect.objectContaining({
+        kind: "provider",
+        scopeId: "codex-cli",
+        tokens: 75,
+        durationMs: 1_250,
+      }),
+    ]);
+
+    await expect(
+      store.reserveBudget(second.id, [
+        {
+          kind: "task",
+          id: second.id,
+          limit: { maxExecutions: 1 },
+        },
+        {
+          kind: "agent",
+          id: "planner",
+          limit: { maxExecutions: 1, maxTokens: 100 },
+        },
+      ]),
+    ).rejects.toThrow("Budget exhausted for agent 'planner'");
+    expect(await store.listBudgetCharges(second.id)).toEqual([]);
+    store.close();
+  });
 });

@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AuditEvent,
   AuditStore,
+  BudgetCharge,
+  BudgetScope,
+  BudgetStore,
   ExecutionStore,
   ExecutionMetrics,
   ExecutionMetricsStore,
@@ -120,6 +123,7 @@ export class SqliteStore
     TaskQueryStore,
     TraceStore,
     ExecutionMetricsStore,
+    BudgetStore,
     WorkflowStore
 {
   readonly #database: DatabaseSync;
@@ -336,6 +340,7 @@ export class SqliteStore
       audit: await this.list(taskId),
       spans: await this.listSpans(taskId),
       ...(metrics === undefined ? {} : { metrics }),
+      budgetCharges: await this.listBudgetCharges(taskId),
     };
   }
 
@@ -792,6 +797,132 @@ export class SqliteStore
     return (await this.getWorkflow(workflowId))!;
   }
 
+  async reserveBudget(
+    taskId: string,
+    scopes: readonly BudgetScope[],
+  ): Promise<void> {
+    if (scopes.length === 0) return;
+    const unique = new Set(scopes.map((scope) => `${scope.kind}:${scope.id}`));
+    if (unique.size !== scopes.length) {
+      throw new Error("Budget scopes must be unique for one execution.");
+    }
+    const timestamp = this.#now().toISOString();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const totals = this.#database.prepare(
+        `SELECT COUNT(*) AS executions,
+                COALESCE(SUM(tokens), 0) AS tokens,
+                COALESCE(SUM(duration_ms), 0) AS duration_ms
+         FROM budget_charges WHERE scope_kind = ? AND scope_id = ?`,
+      );
+      const insert = this.#database.prepare(
+        `INSERT INTO budget_charges
+          (task_id, scope_kind, scope_id, max_executions, max_tokens,
+           max_duration_ms, tokens, duration_ms, reserved_at, settled_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, NULL)`,
+      );
+      for (const scope of scopes) {
+        validateBudgetScope(scope);
+        const used = totals.get(scope.kind, scope.id) as {
+          executions: number;
+          tokens: number;
+          duration_ms: number;
+        };
+        const exhausted =
+          (scope.limit.maxExecutions !== undefined &&
+            used.executions >= scope.limit.maxExecutions) ||
+          (scope.limit.maxTokens !== undefined &&
+            used.tokens >= scope.limit.maxTokens) ||
+          (scope.limit.maxDurationMs !== undefined &&
+            used.duration_ms >= scope.limit.maxDurationMs);
+        if (exhausted) {
+          throw new Error(
+            `Budget exhausted for ${scope.kind} '${scope.id}' (${used.executions} executions, ${used.tokens} tokens, ${used.duration_ms} ms).`,
+          );
+        }
+        insert.run(
+          taskId,
+          scope.kind,
+          scope.id,
+          scope.limit.maxExecutions ?? null,
+          scope.limit.maxTokens ?? null,
+          scope.limit.maxDurationMs ?? null,
+          timestamp,
+        );
+      }
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async settleBudget(
+    taskId: string,
+    tokens: number,
+    durationMs: number,
+  ): Promise<void> {
+    if (
+      !Number.isInteger(tokens) ||
+      tokens < 0 ||
+      !Number.isInteger(durationMs) ||
+      durationMs < 0
+    ) {
+      throw new Error(
+        "Budget settlement values must be non-negative integers.",
+      );
+    }
+    const result = this.#database
+      .prepare(
+        `UPDATE budget_charges
+         SET tokens = ?, duration_ms = ?, settled_at = ?
+         WHERE task_id = ? AND settled_at IS NULL`,
+      )
+      .run(tokens, durationMs, this.#now().toISOString(), taskId);
+    if (result.changes === 0) {
+      throw new Error(`No unsettled budget reservation for task ${taskId}.`);
+    }
+  }
+
+  async listBudgetCharges(taskId: string): Promise<readonly BudgetCharge[]> {
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM budget_charges
+         WHERE task_id = ? ORDER BY scope_kind, scope_id`,
+      )
+      .all(taskId) as unknown as {
+      task_id: string;
+      scope_kind: BudgetCharge["kind"];
+      scope_id: string;
+      max_executions: number | null;
+      max_tokens: number | null;
+      max_duration_ms: number | null;
+      tokens: number;
+      duration_ms: number;
+      reserved_at: string;
+      settled_at: string | null;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      kind: row.scope_kind,
+      scopeId: row.scope_id,
+      limit: {
+        ...(row.max_executions === null
+          ? {}
+          : { maxExecutions: row.max_executions }),
+        ...(row.max_tokens === null ? {} : { maxTokens: row.max_tokens }),
+        ...(row.max_duration_ms === null
+          ? {}
+          : { maxDurationMs: row.max_duration_ms }),
+      },
+      executions: 1,
+      tokens: row.tokens,
+      durationMs: row.duration_ms,
+      reservedAt: row.reserved_at,
+      ...(row.settled_at === null ? {} : { settledAt: row.settled_at }),
+    }));
+  }
+
   async startSpan(input: {
     readonly taskId: string;
     readonly name: string;
@@ -1044,6 +1175,23 @@ export class SqliteStore
         VALUES (7, datetime('now'));
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (8, datetime('now'));
+      CREATE TABLE IF NOT EXISTS budget_charges (
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        scope_kind TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        max_executions INTEGER,
+        max_tokens INTEGER,
+        max_duration_ms INTEGER,
+        tokens INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        reserved_at TEXT NOT NULL,
+        settled_at TEXT,
+        PRIMARY KEY (task_id, scope_kind, scope_id)
+      );
+      CREATE INDEX IF NOT EXISTS budget_charges_scope
+        ON budget_charges(scope_kind, scope_id);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (9, datetime('now'));
     `);
   }
 
@@ -1118,6 +1266,23 @@ export class SqliteStore
       status: row.status,
       attributes: JSON.parse(row.attributes) as Record<string, unknown>,
     };
+  }
+}
+
+function validateBudgetScope(scope: BudgetScope): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(scope.id)) {
+    throw new Error(`Invalid ${scope.kind} budget scope identifier.`);
+  }
+  const values = [
+    scope.limit.maxExecutions,
+    scope.limit.maxTokens,
+    scope.limit.maxDurationMs,
+  ].filter((value): value is number => value !== undefined);
+  if (
+    values.length === 0 ||
+    values.some((value) => !Number.isInteger(value) || value < 1)
+  ) {
+    throw new Error("Budget limits require positive integer bounds.");
   }
 }
 

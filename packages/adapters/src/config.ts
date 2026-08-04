@@ -1,6 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 
+const budgetLimitSchema = z
+  .object({
+    maxExecutions: z.number().int().positive().optional(),
+    maxTokens: z.number().int().positive().optional(),
+    maxDurationMs: z.number().int().positive().optional(),
+  })
+  .refine(
+    (value) =>
+      value.maxExecutions !== undefined ||
+      value.maxTokens !== undefined ||
+      value.maxDurationMs !== undefined,
+    "A budget limit requires at least one bound.",
+  );
+
 const configurationSchema = z.object({
   version: z.literal(1),
   databasePath: z.string().min(1).default("./brain/conductor.sqlite"),
@@ -33,6 +47,14 @@ const configurationSchema = z.object({
     default: z.enum(["require", "deny"]),
     automaticRiskLevels: z.array(z.enum(["low", "medium", "high", "critical"])),
   }),
+  budgets: z
+    .object({
+      task: budgetLimitSchema.optional(),
+      workflow: budgetLimitSchema.optional(),
+      agents: z.record(z.string().min(1), budgetLimitSchema).default({}),
+      providers: z.record(z.string().min(1), budgetLimitSchema).default({}),
+    })
+    .default({ agents: {}, providers: {} }),
 });
 
 export type ConductorConfiguration = z.infer<typeof configurationSchema>;

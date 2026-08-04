@@ -69,7 +69,7 @@ transactional task state remains independent.
 - [x] Add a durable workflow graph and dependency scheduling.
 - [x] Support parallel read-only steps and controlled write serialization.
 - [x] Add reconciliation and reviewer loops with bounded retries.
-- Add budgets at task, workflow, agent, and provider levels.
+- [x] Add budgets at task, workflow, agent, and provider levels.
 
 Exit criterion: a research-build-review workflow survives process interruption
 and explains every routing and retry decision.

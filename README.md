@@ -233,6 +233,18 @@ reads can execute in a bounded parallel wave; writes exclude other access to the
 same resource, and a waiting writer blocks later reads from bypassing it.
 Undeclared access defaults to serialized writes.
 
+Execution budgets are configured in `config/conductor.example.json` at task,
+workflow, agent, and provider scopes. Each execution atomically reserves every
+applicable scope before invoking an agent. Limits currently cover execution
+count, normalized tokens, and elapsed agent time. Use `conductor show <task-id>`
+to inspect the durable charges and exact limits applied to a task.
+
+Execution-count exhaustion is known before a call and blocks it immediately.
+Token and duration consumption are reported only after
+subscription-authenticated CLI execution, so one call may cross those limits;
+subsequent calls at that scope are denied. These counters are lifetime totals
+until budget windows and operator reset controls are added.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

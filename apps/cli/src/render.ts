@@ -72,6 +72,9 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     const execution = asRecord(details.execution);
     const audit = Array.isArray(details.audit) ? details.audit : [];
     const spans = Array.isArray(details.spans) ? details.spans : [];
+    const budgetCharges = Array.isArray(details.budgetCharges)
+      ? details.budgetCharges
+      : [];
     const metrics = asRecord(details.metrics);
     const lines = [
       `Task: ${stringValue(task.id)}`,
@@ -108,6 +111,17 @@ export function renderHuman(command: CliCommand, value: unknown): string {
         metrics.costStatus === "estimated"
           ? `  Estimated cost: $${numberValue(metrics.estimatedCostUsd).toFixed(6)}`
           : `  Estimated cost: unavailable (${stringValue(metrics.costReason)})`,
+      );
+    }
+    if (budgetCharges.length > 0) {
+      lines.push(
+        "",
+        "Budgets:",
+        ...budgetCharges.map((item) => {
+          const charge = asRecord(item);
+          const limit = asRecord(charge.limit);
+          return `  ${stringValue(charge.kind)}/${stringValue(charge.scopeId)}: ${numberValue(charge.executions)} execution, ${numberValue(charge.tokens)} tokens, ${numberValue(charge.durationMs)} ms (limits: ${numberValue(limit.maxExecutions, 0) || "-"} executions, ${numberValue(limit.maxTokens, 0) || "-"} tokens, ${numberValue(limit.maxDurationMs, 0) || "-"} ms)`;
+        }),
       );
     }
     lines.push("", "Trace:");

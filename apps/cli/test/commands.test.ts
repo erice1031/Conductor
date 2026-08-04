@@ -471,6 +471,16 @@ describe("renderHuman", () => {
               costStatus: "unavailable",
               costReason: "No pricing policy.",
             },
+            budgetCharges: [
+              {
+                kind: "provider",
+                scopeId: "codex-cli",
+                executions: 1,
+                tokens: 15,
+                durationMs: 1000,
+                limit: { maxExecutions: 500, maxTokens: 20000000 },
+              },
+            ],
           },
         },
       },
@@ -483,6 +493,9 @@ describe("renderHuman", () => {
     expect(details).toContain("ok  conductor.task.execute");
     expect(details).toContain("Latency: 1000 ms");
     expect(details).toContain("Tokens: 15 total (10 input, 5 output)");
+    expect(details).toContain(
+      "provider/codex-cli: 1 execution, 15 tokens, 1000 ms",
+    );
     expect(details).toContain("Estimated cost: unavailable");
   });
 

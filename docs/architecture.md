@@ -159,6 +159,22 @@ after failure until their bounded `maxAttempts` value is reached. Engineering
 review uses at most three attempts; review findings are valid results and do not
 trigger retries. Retries are reserved for failed reviewer execution.
 
+## Durable execution budgets
+
+Budget policy can bind positive execution-count, token, and elapsed-time limits
+to task, workflow, agent, and provider scopes. After routing and authorization,
+Conductor atomically reserves all applicable scopes in SQLite before moving the
+task to running. One exhausted shared scope rolls back the entire reservation,
+marks the task failed, records `budget.denied`, and prevents agent invocation.
+
+Completion or failure settles each reservation with normalized model tokens when
+available and measured agent duration. `budget.reserved` and `budget.settled`
+audit events explain the decision, and task detail output exposes the durable
+charges. Execution count is a hard preflight boundary.
+Subscription-authenticated CLIs report tokens and elapsed time after a call, so
+those limits are consumption ceilings for future calls rather than guaranteed
+per-call hard stops. Scope totals currently have lifetime duration.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

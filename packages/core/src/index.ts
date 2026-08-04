@@ -3,6 +3,9 @@ import type {
   Agent,
   AuditStore,
   ApprovalProvider,
+  BudgetPolicy,
+  BudgetScope,
+  BudgetStore,
   NewTask,
   RoutingDecision,
   Task,
@@ -27,6 +30,8 @@ export interface ConductorDependencies {
   readonly executions?: ExecutionStore;
   readonly traces?: TraceStore;
   readonly metrics?: ExecutionMetricsStore;
+  readonly budgets?: BudgetStore;
+  readonly budgetPolicy?: BudgetPolicy;
   readonly now?: () => Date;
 }
 
@@ -39,6 +44,8 @@ export class Conductor {
   readonly #executions: ExecutionStore | undefined;
   readonly #traces: TraceStore | undefined;
   readonly #metrics: ExecutionMetricsStore | undefined;
+  readonly #budgets: BudgetStore | undefined;
+  readonly #budgetPolicy: BudgetPolicy;
   readonly #now: () => Date;
 
   constructor(dependencies: ConductorDependencies) {
@@ -52,6 +59,17 @@ export class Conductor {
     this.#executions = dependencies.executions;
     this.#traces = dependencies.traces;
     this.#metrics = dependencies.metrics;
+    this.#budgets = dependencies.budgets;
+    this.#budgetPolicy = dependencies.budgetPolicy ?? {};
+    if (
+      dependencies.budgets === undefined &&
+      (this.#budgetPolicy.task !== undefined ||
+        this.#budgetPolicy.workflow !== undefined ||
+        Object.keys(this.#budgetPolicy.agents ?? {}).length > 0 ||
+        Object.keys(this.#budgetPolicy.providers ?? {}).length > 0)
+    ) {
+      throw new Error("A durable budget store is required by budget policy.");
+    }
     this.#now = dependencies.now ?? (() => new Date());
   }
 
@@ -71,7 +89,10 @@ export class Conductor {
     return this.#createTask(input);
   }
 
-  async execute(taskId: string): Promise<TaskExecution> {
+  async execute(
+    taskId: string,
+    context: { readonly workflowId?: string } = {},
+  ): Promise<TaskExecution> {
     const task = await this.#requireTask(taskId);
     const root = await this.#traces?.startSpan({
       taskId,
@@ -82,7 +103,7 @@ export class Conductor {
       },
     });
     try {
-      const execution = await this.#execute(taskId, root);
+      const execution = await this.#execute(taskId, root, context);
       if (root !== undefined) {
         await this.#traces?.endSpan(root.spanId, "ok", {
           "agent.id": execution.agentId,
@@ -105,6 +126,7 @@ export class Conductor {
   async #execute(
     taskId: string,
     root: TraceSpan | undefined,
+    context: { readonly workflowId?: string },
   ): Promise<TaskExecution> {
     const task = await this.#requireTask(taskId);
     if (task.status === "succeeded") {
@@ -153,8 +175,28 @@ export class Conductor {
     );
     const expectedStatus =
       task.risk === "low" ? "planning" : "awaiting_approval";
+    const budgetScopes = this.#budgetScopes(task, agent, context.workflowId);
+    try {
+      await this.#budgets?.reserveBudget(task.id, budgetScopes);
+      if (budgetScopes.length > 0) {
+        await this.#record(task.id, "budget.reserved", {
+          scopes: budgetScopes.map((scope) => ({
+            kind: scope.kind,
+            id: scope.id,
+            limit: scope.limit,
+          })),
+        });
+      }
+    } catch (error) {
+      await this.#requireTransition(task.id, [expectedStatus], "failed");
+      await this.#record(task.id, "budget.denied", {
+        reason: error instanceof Error ? error.message : "Unknown error",
+      });
+      throw error;
+    }
     await this.#requireTransition(task.id, [expectedStatus], "running");
     const startedAt = this.#now().toISOString();
+    let budgetSettled = false;
 
     try {
       const output = await this.#inSpan(
@@ -165,6 +207,10 @@ export class Conductor {
         { "agent.id": agent.descriptor.id },
       );
       const completedAt = this.#now().toISOString();
+      if (budgetScopes.length > 0) {
+        await this.#settleBudget(task.id, output, startedAt, completedAt);
+        budgetSettled = true;
+      }
       const execution: TaskExecution = {
         taskId: task.id,
         agentId: agent.descriptor.id,
@@ -209,6 +255,10 @@ export class Conductor {
       });
       return execution;
     } catch (error) {
+      if (!budgetSettled && budgetScopes.length > 0) {
+        const completedAt = this.#now().toISOString();
+        await this.#settleBudget(task.id, undefined, startedAt, completedAt);
+      }
       const current = await this.#requireTask(task.id);
       if (current.status === "cancelled") throw error;
       if (current.status === "cancellation_requested") {
@@ -252,6 +302,65 @@ export class Conductor {
       });
       throw error;
     }
+  }
+
+  #budgetScopes(
+    task: Task,
+    agent: Agent,
+    workflowId: string | undefined,
+  ): readonly BudgetScope[] {
+    const scopes: BudgetScope[] = [];
+    if (this.#budgetPolicy.task !== undefined) {
+      scopes.push({
+        kind: "task",
+        id: task.id,
+        limit: this.#budgetPolicy.task,
+      });
+    }
+    if (workflowId !== undefined && this.#budgetPolicy.workflow !== undefined) {
+      scopes.push({
+        kind: "workflow",
+        id: workflowId,
+        limit: this.#budgetPolicy.workflow,
+      });
+    }
+    const agentLimit = this.#budgetPolicy.agents?.[agent.descriptor.id];
+    if (agentLimit !== undefined) {
+      scopes.push({
+        kind: "agent",
+        id: agent.descriptor.id,
+        limit: agentLimit,
+      });
+    }
+    const providerLimit =
+      this.#budgetPolicy.providers?.[agent.descriptor.providerId];
+    if (providerLimit !== undefined) {
+      scopes.push({
+        kind: "provider",
+        id: agent.descriptor.providerId,
+        limit: providerLimit,
+      });
+    }
+    return scopes;
+  }
+
+  async #settleBudget(
+    taskId: string,
+    output: unknown,
+    startedAt: string,
+    completedAt: string,
+  ): Promise<void> {
+    if (this.#budgets === undefined) return;
+    const model = asModelResult(output);
+    await this.#budgets.settleBudget(
+      taskId,
+      model?.usage.totalTokens ?? 0,
+      Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)),
+    );
+    await this.#record(taskId, "budget.settled", {
+      tokens: model?.usage.totalTokens ?? 0,
+      durationMs: Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)),
+    });
   }
 
   async cancelTask(taskId: string, requestedBy: string): Promise<Task> {
@@ -622,7 +731,9 @@ export class EngineeringWorkflow {
     taskId: string,
   ): Promise<TaskExecution> {
     if (workflow === undefined || this.#workflows === undefined) {
-      return await this.#conductor.execute(taskId);
+      return await this.#conductor.execute(taskId, {
+        ...(workflow === undefined ? {} : { workflowId: workflow.id }),
+      });
     }
     let current = await this.#workflows.getWorkflow(workflow.id);
     let step = current?.steps.find((candidate) => candidate.key === stepKey);
@@ -630,7 +741,9 @@ export class EngineeringWorkflow {
       throw new Error(`Workflow step disappeared: ${workflow.id}/${stepKey}`);
     }
     if (step.status === "succeeded") {
-      return await this.#conductor.execute(taskId);
+      return await this.#conductor.execute(taskId, {
+        workflowId: workflow.id,
+      });
     }
     if (step.status === "pending") {
       await this.#workflows.scheduleReadySteps(workflow.id);
@@ -649,7 +762,9 @@ export class EngineeringWorkflow {
       900_000,
     );
     try {
-      const execution = await this.#conductor.execute(taskId);
+      const execution = await this.#conductor.execute(taskId, {
+        workflowId: workflow.id,
+      });
       await this.#workflows.transitionWorkflowStep(
         workflow.id,
         stepKey,
@@ -742,7 +857,9 @@ export class WorkflowExecutor {
       900_000,
     );
     try {
-      const execution = await this.#conductor.execute(step.taskId);
+      const execution = await this.#conductor.execute(step.taskId, {
+        workflowId,
+      });
       await this.#workflows.transitionWorkflowStep(
         workflowId,
         step.key,

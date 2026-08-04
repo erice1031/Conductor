@@ -183,6 +183,49 @@ export interface ExecutionMetricsStore {
   getMetrics(taskId: TaskId): Promise<ExecutionMetrics | undefined>;
 }
 
+export type BudgetScopeKind = "task" | "workflow" | "agent" | "provider";
+
+export interface BudgetLimit {
+  readonly maxExecutions?: number | undefined;
+  readonly maxTokens?: number | undefined;
+  readonly maxDurationMs?: number | undefined;
+}
+
+export interface BudgetScope {
+  readonly kind: BudgetScopeKind;
+  readonly id: string;
+  readonly limit: BudgetLimit;
+}
+
+export interface BudgetCharge {
+  readonly taskId: TaskId;
+  readonly kind: BudgetScopeKind;
+  readonly scopeId: string;
+  readonly limit: BudgetLimit;
+  readonly executions: number;
+  readonly tokens: number;
+  readonly durationMs: number;
+  readonly reservedAt: string;
+  readonly settledAt?: string;
+}
+
+export interface BudgetStore {
+  reserveBudget(taskId: TaskId, scopes: readonly BudgetScope[]): Promise<void>;
+  settleBudget(
+    taskId: TaskId,
+    tokens: number,
+    durationMs: number,
+  ): Promise<void>;
+  listBudgetCharges(taskId: TaskId): Promise<readonly BudgetCharge[]>;
+}
+
+export interface BudgetPolicy {
+  readonly task?: BudgetLimit | undefined;
+  readonly workflow?: BudgetLimit | undefined;
+  readonly agents?: Readonly<Record<AgentId, BudgetLimit>>;
+  readonly providers?: Readonly<Record<string, BudgetLimit>>;
+}
+
 export interface ArtifactRecord {
   readonly id: string;
   readonly mediaType: string;
@@ -265,6 +308,7 @@ export interface TaskDetails {
   readonly audit: readonly AuditEvent[];
   readonly spans: readonly TraceSpan[];
   readonly metrics?: ExecutionMetrics;
+  readonly budgetCharges: readonly BudgetCharge[];
 }
 
 export interface TaskQueryStore {

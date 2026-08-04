@@ -135,6 +135,78 @@ describe("Conductor", () => {
     expect(recorded?.error).toBe("provider unavailable");
   });
 
+  it("enforces durable task, workflow, agent, and provider budgets", async () => {
+    let now = new Date("2026-08-04T12:00:00.000Z");
+    const store = new SqliteStore(":memory:", () => now);
+    const execute = vi.fn(async () => {
+      now = new Date("2026-08-04T12:00:02.000Z");
+      return {
+        providerId: "test-provider",
+        model: "test-model",
+        responseId: "response-1",
+        output: "done",
+        usage: { inputTokens: 60, outputTokens: 40, totalTokens: 100 },
+      };
+    });
+    const conductor = new Conductor({
+      agents: [
+        {
+          descriptor: {
+            id: "planner",
+            name: "Planner",
+            capabilities: ["planning"],
+            providerId: "test-provider",
+          },
+          execute,
+        },
+      ],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks: store,
+      audit: store,
+      executions: store,
+      metrics: store,
+      budgets: store,
+      budgetPolicy: {
+        task: { maxExecutions: 1, maxTokens: 200 },
+        workflow: { maxExecutions: 1 },
+        agents: { planner: { maxExecutions: 1 } },
+        providers: { "test-provider": { maxExecutions: 1 } },
+      },
+      now: () => now,
+    });
+    const first = await conductor.createTask({
+      goal: "First",
+      capability: "planning",
+    });
+    await conductor.execute(first.id, { workflowId: "workflow-1" });
+    expect(await store.listBudgetCharges(first.id)).toHaveLength(4);
+    expect(
+      (await store.listBudgetCharges(first.id)).every(
+        (charge) => charge.tokens === 100 && charge.durationMs === 2_000,
+      ),
+    ).toBe(true);
+
+    const second = await conductor.createTask({
+      goal: "Second",
+      capability: "planning",
+    });
+    await expect(
+      conductor.execute(second.id, { workflowId: "workflow-1" }),
+    ).rejects.toThrow("Budget exhausted for workflow 'workflow-1'");
+    expect((await store.get(second.id))?.status).toBe("failed");
+    expect(await store.listBudgetCharges(second.id)).toEqual([]);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(
+      (await store.list(second.id)).some(
+        (event) => event.type === "budget.denied",
+      ),
+    ).toBe(true);
+    store.close();
+  });
+
   it("requires approval for non-low-risk work", async () => {
     const approval: ApprovalProvider = {
       request: vi.fn(async () => ({

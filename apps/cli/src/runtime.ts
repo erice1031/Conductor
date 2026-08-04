@@ -170,6 +170,8 @@ export async function runCommand(
     executions: store,
     traces: store,
     metrics: store,
+    budgets: store,
+    budgetPolicy: configuration.budgets,
   });
 
   const suppliedGoal =

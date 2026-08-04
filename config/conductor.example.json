@@ -112,5 +112,36 @@
   "approvals": {
     "default": "require",
     "automaticRiskLevels": ["low"]
+  },
+  "budgets": {
+    "task": {
+      "maxExecutions": 1,
+      "maxTokens": 250000,
+      "maxDurationMs": 900000
+    },
+    "workflow": {
+      "maxExecutions": 20,
+      "maxTokens": 1000000,
+      "maxDurationMs": 3600000
+    },
+    "agents": {
+      "builder-codex": {
+        "maxExecutions": 100,
+        "maxTokens": 5000000,
+        "maxDurationMs": 36000000
+      },
+      "reviewer-codex": {
+        "maxExecutions": 200,
+        "maxTokens": 5000000,
+        "maxDurationMs": 36000000
+      }
+    },
+    "providers": {
+      "codex-cli": {
+        "maxExecutions": 500,
+        "maxTokens": 20000000,
+        "maxDurationMs": 86400000
+      }
+    }
   }
 }
