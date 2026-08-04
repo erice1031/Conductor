@@ -1,18 +1,18 @@
-# Conductor builders may edit and validate inside an isolated worktree, but they
-# may not publish, integrate, deploy, or escalate into shared repository state.
+# Conductor agents may edit, validate, stage, and create local commits. They may
+# not publish, integrate branches, deploy, or perform destructive Git actions.
 
 prefix_rule(
-    pattern = ["git", ["add", "commit", "push", "merge", "rebase", "reset", "clean", "checkout", "switch", "restore", "rm", "tag"]],
+    pattern = ["git", ["push", "merge", "rebase", "reset", "clean", "checkout", "switch", "restore", "rm", "tag"]],
     decision = "forbidden",
-    justification = "Conductor preserves builder changes uncommitted. Use the separately approved workspace lifecycle commands.",
+    justification = "Publishing, integration, branch changes, and destructive Git actions require a separately approved operator workflow.",
     match = [
-        "git add .",
-        "git commit -m change",
         "git push origin main",
         "git reset --hard HEAD",
         "git switch -c feature",
     ],
     not_match = [
+        "git add README.md",
+        "git commit -m change",
         "git status --short",
         "git diff --stat",
         "git log -1",

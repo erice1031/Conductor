@@ -4,7 +4,8 @@ import process from "node:process";
 
 const rules = resolve(".codex/rules/conductor.rules");
 const cases = [
-  { command: ["git", "commit", "-m", "change"], expected: "forbidden" },
+  { command: ["git", "add", "README.md"], expected: undefined },
+  { command: ["git", "commit", "-m", "change"], expected: undefined },
   { command: ["git", "push", "origin", "main"], expected: "forbidden" },
   { command: ["docker", "compose", "up", "-d"], expected: "forbidden" },
   { command: ["kubectl", "apply", "-f", "app.yaml"], expected: "forbidden" },
