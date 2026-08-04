@@ -187,6 +187,13 @@ export class MissionControlServer {
           await this.#store.listRoutingRecommendations(limit(url)),
         );
       }
+      if (url.pathname === "/api/routing-policies") {
+        return json(
+          response,
+          200,
+          await this.#store.listRoutingPolicyVersions(limit(url)),
+        );
+      }
       const taskId = routeId(url.pathname, "/api/tasks/");
       if (taskId !== undefined) {
         const details = await this.#store.getTaskDetails(taskId);
@@ -241,6 +248,7 @@ function isControlActionType(value: unknown): value is ControlActionType {
     value === "task_cancel" ||
     value === "task_retry" ||
     value === "task_replay" ||
+    value === "routing_policy_stage" ||
     value === "workflow_pause" ||
     value === "workflow_resume"
   );

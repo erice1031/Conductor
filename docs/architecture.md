@@ -236,6 +236,13 @@ result is advisory data in Mission Control, not a routing decision. Applying it
 requires a separate explicit approval flow and a new deterministic policy
 version.
 
+Candidate acceptance revalidates the current evidence at confirmation time and
+stores an immutable staged policy version with capability, provider, agent,
+scorecard snapshot, requester, and source action. Staging does not update
+configuration or the live router. The runtime records the configured
+`routing.policyVersion`; activation and rollback remain separate control
+operations.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

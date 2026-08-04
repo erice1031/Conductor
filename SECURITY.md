@@ -41,6 +41,11 @@ Recommendation generation must never mutate configuration, select the agent for
 an active task, or bypass the deterministic versioned router. Applying a future
 routing change requires an independently approved policy update.
 
+Staging a routing candidate requires the same durable two-phase exact
+confirmation as other Mission Control controls. The candidate is revalidated at
+confirmation time and stored as inactive evidence. Staging must not edit the
+configuration file or change the router used by a running process.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

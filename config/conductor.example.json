@@ -14,6 +14,7 @@
     "timeoutMs": 300000
   },
   "routing": {
+    "policyVersion": "1",
     "defaultAgentId": "planner",
     "rules": [
       {

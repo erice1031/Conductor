@@ -24,6 +24,7 @@ import type {
   ProviderScorecard,
   RegisteredArtifact,
   RoutingRecommendation,
+  RoutingPolicyVersion,
   Task,
   TaskCreation,
   TaskDetails,
@@ -139,6 +140,19 @@ interface ControlActionRow {
   expires_at: string;
   confirmed_at: string | null;
   result_task_id: string | null;
+  result_policy_version: number | null;
+}
+
+interface RoutingPolicyVersionRow {
+  version: number;
+  status: RoutingPolicyVersion["status"];
+  capability: string;
+  provider_id: string;
+  agent_id: string;
+  evidence: string;
+  source_action_id: string;
+  created_by: string;
+  created_at: string;
 }
 
 export class SqliteStore
@@ -607,6 +621,31 @@ export class SqliteStore
       .map(([capability, evidence]) => recommendProvider(capability, evidence));
   }
 
+  async listRoutingPolicyVersions(
+    limit: number,
+  ): Promise<readonly RoutingPolicyVersion[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Routing policy limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM routing_policy_versions
+         ORDER BY version DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as RoutingPolicyVersionRow[];
+    return rows.map((row) => ({
+      version: row.version,
+      status: row.status,
+      capability: row.capability,
+      providerId: row.provider_id,
+      agentId: row.agent_id,
+      evidence: JSON.parse(row.evidence) as ProviderScorecard[],
+      sourceActionId: row.source_action_id,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+    }));
+  }
+
   async registerArtifact(
     artifact: ArtifactRecord,
     ownerTaskId?: string,
@@ -738,7 +777,7 @@ export class SqliteStore
       if (sha256(confirmationPhrase) !== row.confirmation_sha256) {
         throw new Error("Control action confirmation phrase does not match.");
       }
-      const resultTaskId = this.#applyControlAction(
+      const result = await this.#applyControlAction(
         row.id,
         row.type,
         row.target_id,
@@ -748,10 +787,16 @@ export class SqliteStore
       this.#database
         .prepare(
           `UPDATE control_actions
-           SET status = 'confirmed', confirmed_at = ?, result_task_id = ?
+           SET status = 'confirmed', confirmed_at = ?, result_task_id = ?,
+               result_policy_version = ?
            WHERE id = ?`,
         )
-        .run(timestamp, resultTaskId ?? null, actionId);
+        .run(
+          timestamp,
+          result.resultTaskId ?? null,
+          result.resultPolicyVersion ?? null,
+          actionId,
+        );
       this.#database.exec("COMMIT");
     } catch (error) {
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
@@ -1571,7 +1616,8 @@ export class SqliteStore
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL,
         confirmed_at TEXT,
-        result_task_id TEXT REFERENCES tasks(id)
+        result_task_id TEXT REFERENCES tasks(id),
+        result_policy_version INTEGER
       );
       CREATE INDEX IF NOT EXISTS control_actions_status
         ON control_actions(status, expires_at);
@@ -1588,9 +1634,31 @@ export class SqliteStore
         "ALTER TABLE control_actions ADD COLUMN result_task_id TEXT REFERENCES tasks(id);",
       );
     }
+    if (
+      !controlActionColumns.some(
+        (column) => column.name === "result_policy_version",
+      )
+    ) {
+      this.#database.exec(
+        "ALTER TABLE control_actions ADD COLUMN result_policy_version INTEGER;",
+      );
+    }
     this.#database.exec(`
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (12, datetime('now'));
+      CREATE TABLE IF NOT EXISTS routing_policy_versions (
+        version INTEGER PRIMARY KEY,
+        status TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        source_action_id TEXT NOT NULL UNIQUE REFERENCES control_actions(id),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (13, datetime('now'));
     `);
   }
 
@@ -1671,6 +1739,22 @@ export class SqliteStore
       }
       return;
     }
+    if (type === "routing_policy_stage") {
+      const target = parseRoutingPolicyTarget(targetId);
+      const recommendation = (await this.listRoutingRecommendations(200)).find(
+        (candidate) => candidate.capability === target.capability,
+      );
+      if (
+        recommendation?.status !== "candidate" ||
+        recommendation.recommendedProviderId !== target.providerId ||
+        recommendation.recommendedAgentId !== target.agentId
+      ) {
+        throw new Error(
+          `Routing target ${targetId} is not the current evidence-backed candidate.`,
+        );
+      }
+      return;
+    }
     const workflow = await this.getWorkflow(targetId);
     if (workflow === undefined)
       throw new Error(`Workflow not found: ${targetId}`);
@@ -1687,13 +1771,16 @@ export class SqliteStore
     }
   }
 
-  #applyControlAction(
+  async #applyControlAction(
     actionId: string,
     type: ControlActionType,
     targetId: string,
     requestedBy: string,
     timestamp: string,
-  ): string | undefined {
+  ): Promise<{
+    readonly resultTaskId?: string;
+    readonly resultPolicyVersion?: number;
+  }> {
     if (type === "task_cancel") {
       const row = this.#database
         .prepare("SELECT status FROM tasks WHERE id = ?")
@@ -1703,7 +1790,7 @@ export class SqliteStore
         row.status === "cancelled" ||
         row.status === "cancellation_requested"
       ) {
-        return;
+        return {};
       }
       if (row.status === "succeeded" || row.status === "failed") {
         throw new Error(
@@ -1731,7 +1818,7 @@ export class SqliteStore
           timestamp,
           JSON.stringify({ requestedBy, source: "mission-control" }),
         );
-      return;
+      return {};
     }
     if (type === "task_retry") {
       const source = this.#database
@@ -1802,7 +1889,7 @@ export class SqliteStore
           retryAttempt,
         }),
       );
-      return resultTaskId;
+      return { resultTaskId };
     }
     if (type === "task_replay") {
       const task = this.#database
@@ -1831,7 +1918,46 @@ export class SqliteStore
             agentInvoked: false,
           }),
         );
-      return;
+      return {};
+    }
+    if (type === "routing_policy_stage") {
+      const target = parseRoutingPolicyTarget(targetId);
+      const recommendation = (await this.listRoutingRecommendations(200)).find(
+        (candidate) => candidate.capability === target.capability,
+      );
+      if (
+        recommendation?.status !== "candidate" ||
+        recommendation.recommendedProviderId !== target.providerId ||
+        recommendation.recommendedAgentId !== target.agentId
+      ) {
+        throw new Error(
+          `Routing target ${targetId} is no longer the evidence-backed candidate.`,
+        );
+      }
+      const latest = this.#database
+        .prepare(
+          "SELECT COALESCE(MAX(version), 1) AS version FROM routing_policy_versions",
+        )
+        .get() as { version: number };
+      const resultPolicyVersion = latest.version + 1;
+      this.#database
+        .prepare(
+          `INSERT INTO routing_policy_versions
+            (version, status, capability, provider_id, agent_id, evidence,
+             source_action_id, created_by, created_at)
+           VALUES (?, 'staged', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          resultPolicyVersion,
+          target.capability,
+          target.providerId,
+          target.agentId,
+          JSON.stringify(recommendation.evidence),
+          actionId,
+          requestedBy,
+          timestamp,
+        );
+      return { resultPolicyVersion };
     }
     if (type === "workflow_pause") {
       const result = this.#database
@@ -1849,7 +1975,7 @@ export class SqliteStore
            WHERE workflow_id = ? AND status = 'ready'`,
         )
         .run(timestamp, targetId);
-      return;
+      return {};
     }
     const result = this.#database
       .prepare(
@@ -1860,6 +1986,7 @@ export class SqliteStore
     if (result.changes !== 1) {
       throw new Error(`Workflow ${targetId} is not eligible to resume.`);
     }
+    return {};
   }
 
   async #getControlAction(id: string): Promise<ControlAction | undefined> {
@@ -1950,6 +2077,8 @@ function controlActionSummary(
       return `Queue a fresh retry task for explicitly retry-safe task ${targetId}.`;
     case "task_replay":
       return `Replay stored execution evidence for task ${targetId} without invoking an agent.`;
+    case "routing_policy_stage":
+      return `Stage routing policy ${targetId} as a new inactive version. This does not change active routing.`;
     case "workflow_pause":
       return `Pause workflow ${targetId} after allowing running steps to drain.`;
     case "workflow_resume":
@@ -1975,7 +2104,31 @@ function toControlAction(row: ControlActionRow): ControlAction {
     ...(row.result_task_id === null
       ? {}
       : { resultTaskId: row.result_task_id }),
+    ...(row.result_policy_version === null
+      ? {}
+      : { resultPolicyVersion: row.result_policy_version }),
   };
+}
+
+function parseRoutingPolicyTarget(targetId: string): {
+  readonly capability: string;
+  readonly providerId: string;
+  readonly agentId: string;
+} {
+  const [capability, providerId, agentId, extra] = targetId.split("/");
+  const safe = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,179}$/;
+  if (
+    extra !== undefined ||
+    capability === undefined ||
+    providerId === undefined ||
+    agentId === undefined ||
+    !safe.test(capability) ||
+    !safe.test(providerId) ||
+    !safe.test(agentId)
+  ) {
+    throw new Error("Routing policy target must be capability/provider/agent.");
+  }
+  return { capability, providerId, agentId };
 }
 
 function toNotification(row: {
@@ -2071,10 +2224,19 @@ function recommendProvider(
     best!.successRate >= runnerUp!.successRate - 0.02 &&
     best!.averageLatencyMs <= runnerUp!.averageLatencyMs * 0.8;
   if (successAdvantage >= 0.1 || materiallyFaster) {
+    if (best!.agentIds.length !== 1) {
+      return {
+        capability,
+        status: "no_change",
+        reason: `${best!.providerId} has material evidence but maps to multiple agents, so no exact routing candidate can be staged.`,
+        evidence,
+      };
+    }
     return {
       capability,
       status: "candidate",
       recommendedProviderId: best!.providerId,
+      recommendedAgentId: best!.agentIds[0]!,
       reason:
         successAdvantage >= 0.1
           ? `${best!.providerId} has a ${(successAdvantage * 100).toFixed(1)} point success-rate advantage over the next qualified provider.`

@@ -90,8 +90,10 @@ from one interface.
 
 - [x] Add provider scorecards from durable execution evidence.
 - [x] Add recommendation-only routing candidates with minimum sample thresholds.
-- Require explicit approval and a new policy version before applying a routing
-  change.
+- [x] Require exact confirmation and a new inactive policy version before
+      accepting a routing candidate.
+- Add a separate approval boundary for activating or rolling back a staged
+  policy version.
 - Add time windows and workload-quality evaluation beyond outcome, latency,
   token, and cost evidence.
 

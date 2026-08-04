@@ -168,7 +168,10 @@ export async function runCommand(
       sharedMemory,
     ],
     approvals: new InteractiveApprovalProvider(),
-    router: new DeterministicTaskRouter(configuration.routing.rules),
+    router: new DeterministicTaskRouter(
+      configuration.routing.rules,
+      configuration.routing.policyVersion,
+    ),
     tasks: store,
     audit: store,
     executions: store,

@@ -246,6 +246,7 @@ describe("SqliteStore", () => {
           capability: "planning",
           status: "candidate",
           recommendedProviderId: "reliable-cli",
+          recommendedAgentId: "reliable-cli-planner",
         }),
         expect.objectContaining({
           capability: "code_review",
@@ -253,6 +254,33 @@ describe("SqliteStore", () => {
         }),
       ]),
     );
+    const proposal = await store.proposeControlAction(
+      "routing_policy_stage",
+      "planning/reliable-cli/reliable-cli-planner",
+      "operator",
+    );
+    const staged = await store.confirmControlAction(
+      proposal.action.id,
+      proposal.confirmationPhrase,
+    );
+    expect(staged.resultPolicyVersion).toBe(2);
+    expect(await store.listRoutingPolicyVersions(10)).toEqual([
+      expect.objectContaining({
+        version: 2,
+        status: "staged",
+        capability: "planning",
+        providerId: "reliable-cli",
+        agentId: "reliable-cli-planner",
+        sourceActionId: proposal.action.id,
+      }),
+    ]);
+    await expect(
+      store.proposeControlAction(
+        "routing_policy_stage",
+        "planning/less-reliable-cli/less-reliable-cli-planner",
+        "operator",
+      ),
+    ).rejects.toThrow("not the current evidence-backed candidate");
     store.close();
   });
 

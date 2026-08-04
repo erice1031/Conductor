@@ -275,4 +275,75 @@ describe("MissionControlServer", () => {
       ),
     ).toBe(true);
   });
+
+  it("stages an evidence-backed routing policy without activating it", async () => {
+    const store = new SqliteStore(":memory:");
+    for (const provider of ["recommended-cli", "baseline-cli"]) {
+      for (let index = 0; index < 5; index += 1) {
+        const task = (
+          await store.create({
+            goal: `${provider} sample ${index}`,
+            capability: "planning",
+          })
+        ).task;
+        await store.saveMetrics({
+          taskId: task.id,
+          agentId: `${provider}-planner`,
+          providerId: provider,
+          outcome:
+            provider === "recommended-cli" || index < 3
+              ? "succeeded"
+              : "failed",
+          latencyMs: provider === "recommended-cli" ? 400 : 800,
+          costStatus: "unavailable",
+          costReason: "Subscription authentication.",
+          recordedAt: `2026-08-04T12:00:0${index}.000Z`,
+        });
+      }
+    }
+    const server = new MissionControlServer({ port: 0, token, store });
+    active = { server, store };
+    const address = await server.start();
+    const base = `http://${address.host}:${address.port}`;
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    };
+    const proposalResponse = await fetch(`${base}/api/actions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "routing_policy_stage",
+        targetId: "planning/recommended-cli/recommended-cli-planner",
+      }),
+    });
+    expect(proposalResponse.status).toBe(201);
+    const proposal = (await proposalResponse.json()) as {
+      action: { id: string };
+      confirmationPhrase: string;
+    };
+    const confirmation = await fetch(
+      `${base}/api/actions/${proposal.action.id}/confirm`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          confirmationPhrase: proposal.confirmationPhrase,
+        }),
+      },
+    );
+    expect(confirmation.status).toBe(200);
+    expect(
+      (await confirmation.json()) as { resultPolicyVersion?: number },
+    ).toMatchObject({ resultPolicyVersion: 2 });
+    const policies = await fetch(`${base}/api/routing-policies`, { headers });
+    expect((await policies.json()) as unknown).toEqual([
+      expect.objectContaining({
+        version: 2,
+        status: "staged",
+        capability: "planning",
+        agentId: "recommended-cli-planner",
+      }),
+    ]);
+  });
 });

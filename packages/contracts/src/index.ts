@@ -292,8 +292,21 @@ export interface RoutingRecommendation {
   readonly capability: string;
   readonly status: RoutingRecommendationStatus;
   readonly recommendedProviderId?: string;
+  readonly recommendedAgentId?: AgentId;
   readonly reason: string;
   readonly evidence: readonly ProviderScorecard[];
+}
+
+export interface RoutingPolicyVersion {
+  readonly version: number;
+  readonly status: "staged";
+  readonly capability: string;
+  readonly providerId: string;
+  readonly agentId: AgentId;
+  readonly evidence: readonly ProviderScorecard[];
+  readonly sourceActionId: string;
+  readonly createdBy: string;
+  readonly createdAt: string;
 }
 
 export interface MissionControlQueryStore {
@@ -304,6 +317,9 @@ export interface MissionControlQueryStore {
   listRoutingRecommendations(
     limit: number,
   ): Promise<readonly RoutingRecommendation[]>;
+  listRoutingPolicyVersions(
+    limit: number,
+  ): Promise<readonly RoutingPolicyVersion[]>;
 }
 
 export type NotificationKind =
@@ -330,6 +346,7 @@ export type ControlActionType =
   | "task_cancel"
   | "task_retry"
   | "task_replay"
+  | "routing_policy_stage"
   | "workflow_pause"
   | "workflow_resume";
 export type ControlActionStatus =
@@ -346,6 +363,7 @@ export interface ControlAction {
   readonly expiresAt: string;
   readonly confirmedAt?: string;
   readonly resultTaskId?: TaskId;
+  readonly resultPolicyVersion?: number;
 }
 
 export interface ControlActionProposal {

@@ -40,6 +40,7 @@ const configurationSchema = z.object({
       timeoutMs: 300_000,
     }),
   routing: z.object({
+    policyVersion: z.string().min(1).default("1"),
     defaultAgentId: z.string().min(1),
     rules: z.array(
       z.object({
