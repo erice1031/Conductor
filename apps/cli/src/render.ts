@@ -183,6 +183,30 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       })
       .join("\n");
   }
+  if (command.kind === "redact-memory" || command.kind === "delete-memory") {
+    const receipt = asRecord(result.output);
+    return [
+      `Memory ${stringValue(receipt.entryId)} ${stringValue(receipt.action)}.`,
+      `Prior SHA-256: ${stringValue(receipt.priorContentSha256)}`,
+      `Reason: ${stringValue(receipt.reason)}`,
+      `Occurred: ${stringValue(receipt.occurredAt)}`,
+    ].join("\n");
+  }
+  if (command.kind === "prune-memory") {
+    const receipts = Array.isArray(result.output) ? result.output : [];
+    return `Deleted ${receipts.length} expired ${receipts.length === 1 ? "memory" : "memories"}.`;
+  }
+  if (command.kind === "memory-conflicts") {
+    const conflicts = Array.isArray(result.output) ? result.output : [];
+    if (conflicts.length === 0) return "No memory conflicts found.";
+    return conflicts
+      .map((item) => {
+        const conflict = asRecord(item);
+        const entries = Array.isArray(conflict.entries) ? conflict.entries : [];
+        return `${stringValue(conflict.sourceUri)}  ${entries.length} differing entries`;
+      })
+      .join("\n");
+  }
   return [
     `Task: ${stringValue(result.taskId)}`,
     `Agent: ${stringValue(result.agentId)}`,

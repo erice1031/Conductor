@@ -50,4 +50,67 @@ describe("SqliteMemoryStore", () => {
     ).rejects.toThrow("Memory provenance source is required");
     store.close();
   });
+
+  it("governs redaction, deletion, retention, and conflict candidates", async () => {
+    const store = new SqliteMemoryStore(
+      ":memory:",
+      () => new Date("2026-08-04"),
+    );
+    const first = await store.remember({
+      content: "Use SQLite for the production memory backend.",
+      provenance: {
+        source: "operator",
+        sourceUri: "conductor://decisions/memory-backend",
+        capturedAt: "2026-08-01T00:00:00.000Z",
+      },
+    });
+    const second = await store.remember({
+      content:
+        "Use PostgreSQL with pgvector for the production memory backend.",
+      provenance: {
+        source: "operator",
+        sourceUri: "conductor://decisions/memory-backend",
+        capturedAt: "2026-08-04T00:00:00.000Z",
+      },
+    });
+    const expiring = await store.remember({
+      content: "Temporary incident context.",
+      provenance: {
+        source: "incident",
+        sourceUri: "conductor://incidents/1",
+        capturedAt: "2026-08-01T00:00:00.000Z",
+      },
+      expiresAt: "2026-08-03T00:00:00.000Z",
+    });
+
+    const conflicts = await store.findContradictions();
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.sourceUri).toBe(
+      "conductor://decisions/memory-backend",
+    );
+
+    const redaction = await store.redact(first.id, "Superseded decision");
+    expect(redaction.action).toBe("redacted");
+    expect(
+      (await store.search("SQLite production")).map(
+        (result) => result.entry.id,
+      ),
+    ).not.toContain(first.id);
+    await expect(store.redact(first.id, "Again")).rejects.toThrow(
+      "already redacted",
+    );
+
+    const deletion = await store.delete(second.id, "Withdrawn by operator");
+    expect(deletion.action).toBe("deleted");
+    expect(await store.search("PostgreSQL pgvector")).toHaveLength(0);
+    await expect(store.delete(second.id, "Again")).rejects.toThrow("not found");
+
+    const pruned = await store.pruneExpired("2026-08-04T00:00:00.000Z");
+    expect(pruned.map((receipt) => receipt.entryId)).toEqual([expiring.id]);
+    expect(await store.search("incident context")).toHaveLength(0);
+    await expect(store.pruneExpired("invalid")).rejects.toThrow(
+      "must be an ISO timestamp",
+    );
+    store.close();
+  });
 });

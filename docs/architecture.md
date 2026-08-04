@@ -127,10 +127,12 @@ never invoked automatically.
 
 ## Memory
 
-Memory is a port with ingestion, retrieval, provenance, retention, and deletion
-policies. GBrain is an initial candidate adapter, not a source of truth for task
-state. Operational state belongs in the task store; knowledge belongs in memory.
-Every retrieved item must retain provenance.
+Memory is a port with ingestion, retrieval, provenance, retention, redaction,
+conflict discovery, and deletion policies. PostgreSQL/pgvector is the approved
+baseline implementation target. GBrain remains an optional enriched-memory
+adapter, not a source of truth for task state. Operational state belongs in the
+task store; knowledge belongs in memory. Every retrieved item must retain
+provenance.
 
 The first memory adapter uses a dedicated SQLite database, separate from
 transactional task state. Approved content is staged only in the active process;
@@ -138,6 +140,12 @@ the task record contains its digest rather than the content. Stored entries
 include source, capture time, originating task, and content hash. Retrieval is a
 bounded lexical baseline whose typed contract can later support vector or graph
 backends.
+
+Lifecycle mutations are high-risk tasks. Redaction irreversibly replaces content
+while retaining its digest, deletion removes the row, and retention pruning
+deletes expired rows. Each produces a receipt in the durable execution record.
+Conflict discovery only identifies differing active entries with the same source
+URI; it does not claim which entry is true.
 
 ## Observability
 

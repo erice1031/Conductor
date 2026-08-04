@@ -49,6 +49,10 @@ export async function runCommand(
   const proposePrMode = parsed.kind === "propose-pr";
   const rememberMode = parsed.kind === "remember";
   const recallMode = parsed.kind === "recall";
+  const redactMemoryMode = parsed.kind === "redact-memory";
+  const deleteMemoryMode = parsed.kind === "delete-memory";
+  const pruneMemoryMode = parsed.kind === "prune-memory";
+  const memoryConflictsMode = parsed.kind === "memory-conflicts";
   const sourceTaskId = reviewMode ? parsed.taskId : undefined;
   const workspaceTaskId =
     inspectMode || acceptMode || discardMode ? parsed.taskId : undefined;
@@ -185,7 +189,15 @@ export async function runCommand(
                       ? `Remember approved knowledge from ${parsed.source}`
                       : recallMode
                         ? `Recall shared memory for '${parsed.query}'`
-                        : suppliedGoal || "Plan the Conductor MVP";
+                        : redactMemoryMode
+                          ? `Redact memory ${parsed.entryId}: ${parsed.reason}`
+                          : deleteMemoryMode
+                            ? `Delete memory ${parsed.entryId}: ${parsed.reason}`
+                            : pruneMemoryMode
+                              ? `Prune memory expired by ${parsed.asOf ?? "now"}`
+                              : memoryConflictsMode
+                                ? "Find conflicting active memory values"
+                                : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
@@ -210,7 +222,15 @@ export async function runCommand(
                         ? "memory_remember"
                         : recallMode
                           ? "memory_recall"
-                          : "planning";
+                          : redactMemoryMode
+                            ? "memory_redact"
+                            : deleteMemoryMode
+                              ? "memory_delete"
+                              : pruneMemoryMode
+                                ? "memory_prune"
+                                : memoryConflictsMode
+                                  ? "memory_contradictions"
+                                  : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (cancelMode) {
     const cancellation = await conductor.cancelTask(
@@ -274,7 +294,13 @@ export async function runCommand(
       goal,
       capability,
       risk:
-        buildMode || acceptMode || discardMode || proposePrMode
+        buildMode ||
+        acceptMode ||
+        discardMode ||
+        proposePrMode ||
+        redactMemoryMode ||
+        deleteMemoryMode ||
+        pruneMemoryMode
           ? "high"
           : rememberMode
             ? "medium"
@@ -329,6 +355,9 @@ export async function runCommand(
                         ? {
                             source: parsed.source,
                             contentSha256: memoryContentSha256,
+                            ...(parsed.expiresAt === undefined
+                              ? {}
+                              : { expiresAt: parsed.expiresAt }),
                             effects: ["persist_shared_memory"],
                           }
                         : recallMode
@@ -337,7 +366,36 @@ export async function runCommand(
                               limit: 10,
                               effects: ["read_shared_memory"],
                             }
-                          : {},
+                          : redactMemoryMode
+                            ? {
+                                entryId: parsed.entryId,
+                                reason: parsed.reason,
+                                effects: [
+                                  "irreversibly_replace_memory_content",
+                                ],
+                              }
+                            : deleteMemoryMode
+                              ? {
+                                  entryId: parsed.entryId,
+                                  reason: parsed.reason,
+                                  effects: ["permanently_delete_memory"],
+                                }
+                              : pruneMemoryMode
+                                ? {
+                                    ...(parsed.asOf === undefined
+                                      ? {}
+                                      : { asOf: parsed.asOf }),
+                                    effects: [
+                                      "permanently_delete_expired_memory",
+                                    ],
+                                  }
+                                : memoryConflictsMode
+                                  ? {
+                                      effects: [
+                                        "read_memory_contradiction_candidates",
+                                      ],
+                                    }
+                                  : {},
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };

@@ -3,8 +3,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
+  MemoryContradictionCandidate,
   MemoryEntry,
-  MemoryProvider,
+  MemoryLifecycleProvider,
+  MemoryMutationReceipt,
   MemorySearchResult,
   NewMemoryEntry,
 } from "@conductor/contracts";
@@ -15,9 +17,11 @@ interface MemoryRow {
   content_sha256: string;
   provenance: string;
   created_at: string;
+  expires_at: string | null;
+  redacted_at: string | null;
 }
 
-export class SqliteMemoryStore implements MemoryProvider {
+export class SqliteMemoryStore implements MemoryLifecycleProvider {
   readonly #database: DatabaseSync;
   readonly #now: () => Date;
 
@@ -37,6 +41,8 @@ export class SqliteMemoryStore implements MemoryProvider {
       CREATE INDEX IF NOT EXISTS memories_created_at
         ON memories(created_at DESC);
     `);
+    this.#addColumn("expires_at", "TEXT");
+    this.#addColumn("redacted_at", "TEXT");
   }
 
   close(): void {
@@ -52,18 +58,25 @@ export class SqliteMemoryStore implements MemoryProvider {
     if (!Number.isFinite(Date.parse(input.provenance.capturedAt))) {
       throw new Error("Memory provenance capturedAt must be an ISO timestamp.");
     }
+    if (
+      input.expiresAt !== undefined &&
+      !Number.isFinite(Date.parse(input.expiresAt))
+    ) {
+      throw new Error("Memory expiresAt must be an ISO timestamp.");
+    }
     const entry: MemoryEntry = {
       id: randomUUID(),
       content,
       contentSha256: createHash("sha256").update(content).digest("hex"),
       provenance: input.provenance,
       createdAt: this.#now().toISOString(),
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
     };
     this.#database
       .prepare(
         `INSERT INTO memories
-          (id, content, content_sha256, provenance, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+          (id, content, content_sha256, provenance, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
         entry.id,
@@ -71,6 +84,7 @@ export class SqliteMemoryStore implements MemoryProvider {
         entry.contentSha256,
         JSON.stringify(entry.provenance),
         entry.createdAt,
+        entry.expiresAt ?? null,
       );
     return entry;
   }
@@ -89,8 +103,13 @@ export class SqliteMemoryStore implements MemoryProvider {
       throw new Error("Memory search limit must be between 1 and 100.");
     }
     const rows = this.#database
-      .prepare("SELECT * FROM memories ORDER BY created_at DESC")
-      .all() as unknown as MemoryRow[];
+      .prepare(
+        `SELECT * FROM memories
+         WHERE redacted_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY created_at DESC`,
+      )
+      .all(this.#now().toISOString()) as unknown as MemoryRow[];
     return rows
       .map((row) => {
         const entry = toEntry(row);
@@ -108,6 +127,113 @@ export class SqliteMemoryStore implements MemoryProvider {
       )
       .slice(0, limit);
   }
+
+  async redact(id: string, reason: string): Promise<MemoryMutationReceipt> {
+    requireReason(reason);
+    const row = this.#requireActive(id);
+    const occurredAt = this.#now().toISOString();
+    this.#database
+      .prepare(
+        `UPDATE memories
+         SET content = ?, redacted_at = ?
+         WHERE id = ? AND redacted_at IS NULL`,
+      )
+      .run(`[REDACTED:${row.content_sha256.slice(0, 12)}]`, occurredAt, id);
+    return mutationReceipt(row, "redacted", reason, occurredAt);
+  }
+
+  async delete(id: string, reason: string): Promise<MemoryMutationReceipt> {
+    requireReason(reason);
+    const row = this.#requireRow(id);
+    const occurredAt = this.#now().toISOString();
+    this.#database.prepare("DELETE FROM memories WHERE id = ?").run(id);
+    return mutationReceipt(row, "deleted", reason, occurredAt);
+  }
+
+  async pruneExpired(
+    asOf = this.#now().toISOString(),
+  ): Promise<readonly MemoryMutationReceipt[]> {
+    requireTimestamp(asOf, "Memory prune asOf");
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM memories
+         WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+      )
+      .all(asOf) as unknown as MemoryRow[];
+    const occurredAt = this.#now().toISOString();
+    const remove = this.#database.prepare("DELETE FROM memories WHERE id = ?");
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) remove.run(row.id);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return rows.map((row) =>
+      mutationReceipt(
+        row,
+        "deleted",
+        `retention expired at ${String(row.expires_at)}`,
+        occurredAt,
+      ),
+    );
+  }
+
+  async findContradictions(): Promise<readonly MemoryContradictionCandidate[]> {
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM memories
+         WHERE redacted_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)
+           AND json_extract(provenance, '$.sourceUri') IS NOT NULL
+         ORDER BY created_at DESC`,
+      )
+      .all(this.#now().toISOString()) as unknown as MemoryRow[];
+    const bySourceUri = new Map<string, MemoryEntry[]>();
+    for (const row of rows) {
+      const entry = toEntry(row);
+      const sourceUri = entry.provenance.sourceUri;
+      if (sourceUri === undefined) continue;
+      const entries = bySourceUri.get(sourceUri) ?? [];
+      entries.push(entry);
+      bySourceUri.set(sourceUri, entries);
+    }
+    return [...bySourceUri]
+      .filter(
+        ([, entries]) =>
+          entries.length > 1 &&
+          new Set(entries.map((entry) => entry.contentSha256)).size > 1,
+      )
+      .map(([sourceUri, entries]) => ({ sourceUri, entries }));
+  }
+
+  #addColumn(name: string, declaration: string): void {
+    const columns = this.#database
+      .prepare("PRAGMA table_info(memories)")
+      .all() as unknown as { name: string }[];
+    if (!columns.some((column) => column.name === name)) {
+      this.#database.exec(
+        `ALTER TABLE memories ADD COLUMN ${name} ${declaration}`,
+      );
+    }
+  }
+
+  #requireRow(id: string): MemoryRow {
+    const row = this.#database
+      .prepare("SELECT * FROM memories WHERE id = ?")
+      .get(id) as unknown as MemoryRow | undefined;
+    if (row === undefined) throw new Error(`Memory entry not found: ${id}`);
+    return row;
+  }
+
+  #requireActive(id: string): MemoryRow {
+    const row = this.#requireRow(id);
+    if (row.redacted_at !== null) {
+      throw new Error(`Memory entry is already redacted: ${id}`);
+    }
+    return row;
+  }
 }
 
 function toEntry(row: MemoryRow): MemoryEntry {
@@ -117,5 +243,33 @@ function toEntry(row: MemoryRow): MemoryEntry {
     contentSha256: row.content_sha256,
     provenance: JSON.parse(row.provenance) as MemoryEntry["provenance"],
     createdAt: row.created_at,
+    ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
   };
+}
+
+function mutationReceipt(
+  row: MemoryRow,
+  action: MemoryMutationReceipt["action"],
+  reason: string,
+  occurredAt: string,
+): MemoryMutationReceipt {
+  return {
+    entryId: row.id,
+    action,
+    priorContentSha256: row.content_sha256,
+    reason: reason.trim(),
+    occurredAt,
+  };
+}
+
+function requireReason(reason: string): void {
+  if (reason.trim().length === 0) {
+    throw new Error("Memory lifecycle reason is required.");
+  }
+}
+
+function requireTimestamp(value: string, label: string): void {
+  if (!Number.isFinite(Date.parse(value))) {
+    throw new Error(`${label} must be an ISO timestamp.`);
+  }
 }

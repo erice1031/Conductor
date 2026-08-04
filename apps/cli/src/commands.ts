@@ -30,8 +30,21 @@ export type CliCommand =
           readonly kind: "remember";
           readonly source: string;
           readonly content: string;
+          readonly expiresAt?: string;
         }
       | { readonly kind: "recall"; readonly query: string }
+      | {
+          readonly kind: "redact-memory";
+          readonly entryId: string;
+          readonly reason: string;
+        }
+      | {
+          readonly kind: "delete-memory";
+          readonly entryId: string;
+          readonly reason: string;
+        }
+      | { readonly kind: "prune-memory"; readonly asOf?: string }
+      | { readonly kind: "memory-conflicts" }
     ) & {
       readonly json: boolean;
       readonly idempotencyKey?: string;
@@ -49,7 +62,7 @@ const legacy: Readonly<Record<string, string>> = {
 };
 
 export function parseCommand(arguments_: readonly string[]): CliCommand {
-  const { args, options } = parseGlobalOptions(arguments_);
+  const { args, options, expiresAt } = parseGlobalOptions(arguments_);
   if (
     args.length === 0 ||
     args[0] === "help" ||
@@ -61,6 +74,9 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
   const first = args[0] ?? "";
   const name = legacy[first] ?? first;
   const values = args.slice(1);
+  if (expiresAt !== undefined && name !== "remember") {
+    throw new Error("--expires-at is only valid with remember.");
+  }
   switch (name) {
     case "plan":
     case "build":
@@ -153,6 +169,7 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         kind: "remember",
         source: values[0]!,
         content: values.slice(1).join(" "),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
         ...options,
       };
     case "recall":
@@ -161,6 +178,34 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         query: requireJoined(values, "recall requires a query."),
         ...options,
       };
+    case "redact-memory":
+    case "delete-memory":
+      if (values.length < 2) {
+        throw new Error(`${name} requires a memory ID and reason.`);
+      }
+      return {
+        kind: name,
+        entryId: values[0]!,
+        reason: values.slice(1).join(" "),
+        ...options,
+      };
+    case "prune-memory":
+      if (values.length > 1) {
+        throw new Error("prune-memory accepts at most one ISO timestamp.");
+      }
+      if (values[0] !== undefined && !Number.isFinite(Date.parse(values[0]))) {
+        throw new Error("prune-memory timestamp must be valid ISO time.");
+      }
+      return {
+        kind: "prune-memory",
+        ...(values[0] === undefined ? {} : { asOf: values[0] }),
+        ...options,
+      };
+    case "memory-conflicts":
+      if (values.length > 0) {
+        throw new Error("memory-conflicts accepts no arguments.");
+      }
+      return { kind: "memory-conflicts", ...options };
     default:
       return { kind: "plan", goal: args.join(" "), ...options };
   }
@@ -172,10 +217,12 @@ function parseGlobalOptions(arguments_: readonly string[]): {
     readonly json: boolean;
     readonly idempotencyKey?: string;
   };
+  readonly expiresAt?: string;
 } {
   const args: string[] = [];
   let json = false;
   let idempotencyKey: string | undefined;
+  let expiresAt: string | undefined;
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
     if (argument === "--json") {
@@ -195,6 +242,16 @@ function parseGlobalOptions(arguments_: readonly string[]): {
       }
       idempotencyKey = value;
       index += 1;
+    } else if (argument === "--expires-at") {
+      if (expiresAt !== undefined) {
+        throw new Error("--expires-at may be specified only once.");
+      }
+      const value = arguments_[index + 1];
+      if (value === undefined || !Number.isFinite(Date.parse(value))) {
+        throw new Error("--expires-at requires a valid ISO timestamp.");
+      }
+      expiresAt = value;
+      index += 1;
     } else {
       args.push(argument);
     }
@@ -205,6 +262,7 @@ function parseGlobalOptions(arguments_: readonly string[]): {
       json,
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
     },
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   };
 }
 
@@ -242,9 +300,14 @@ Usage:
                                          Approve an exact draft PR proposal
   conductor remember <source> <content>  Store approved knowledge with provenance
   conductor recall <query>               Search shared memory
+  conductor redact-memory <id> <reason>  Irreversibly redact stored content
+  conductor delete-memory <id> <reason>  Permanently delete a memory
+  conductor prune-memory [ISO-time]      Delete memories past retention
+  conductor memory-conflicts             Find differing values for one source
 
 Options:
   --json                                Emit machine-readable JSON
   --idempotency-key <key>               Safely reuse a durable task on retry
+  --expires-at <ISO-time>                Set retention expiry for remember
   -h, --help                            Show this help
 `;

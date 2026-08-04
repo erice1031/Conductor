@@ -71,6 +71,26 @@
         "capability": "memory_recall",
         "agentId": "shared-memory",
         "priority": 100
+      },
+      {
+        "capability": "memory_redact",
+        "agentId": "shared-memory",
+        "priority": 100
+      },
+      {
+        "capability": "memory_delete",
+        "agentId": "shared-memory",
+        "priority": 100
+      },
+      {
+        "capability": "memory_prune",
+        "agentId": "shared-memory",
+        "priority": 100
+      },
+      {
+        "capability": "memory_contradictions",
+        "agentId": "shared-memory",
+        "priority": 100
       }
     ]
   },

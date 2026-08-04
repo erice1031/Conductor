@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type {
   Agent,
   AgentDescriptor,
-  MemoryProvider,
+  MemoryLifecycleProvider,
   Task,
 } from "@conductor/contracts";
 
@@ -10,14 +10,24 @@ export class MemoryAgent implements Agent {
   readonly descriptor: AgentDescriptor = {
     id: "shared-memory",
     name: "Provenance-first shared memory",
-    capabilities: ["memory_remember", "memory_recall"],
+    capabilities: [
+      "memory_remember",
+      "memory_recall",
+      "memory_redact",
+      "memory_delete",
+      "memory_prune",
+      "memory_contradictions",
+    ],
     providerId: "sqlite-memory",
   };
-  readonly #memory: MemoryProvider;
+  readonly #memory: MemoryLifecycleProvider;
   readonly #now: () => Date;
   readonly #staged = new Map<string, string>();
 
-  constructor(memory: MemoryProvider, now: () => Date = () => new Date()) {
+  constructor(
+    memory: MemoryLifecycleProvider,
+    now: () => Date = () => new Date(),
+  ) {
     this.#memory = memory;
     this.#now = now;
   }
@@ -49,6 +59,9 @@ export class MemoryAgent implements Agent {
           capturedAt: this.#now().toISOString(),
           taskId: task.id,
         },
+        ...(typeof task.metadata.expiresAt === "string"
+          ? { expiresAt: task.metadata.expiresAt }
+          : {}),
       });
       this.#staged.delete(contentSha256);
       return entry;
@@ -58,6 +71,26 @@ export class MemoryAgent implements Agent {
         readString(task, "query"),
         typeof task.metadata.limit === "number" ? task.metadata.limit : 10,
       );
+    }
+    if (task.capability === "memory_redact") {
+      return await this.#memory.redact(
+        readString(task, "entryId"),
+        readString(task, "reason"),
+      );
+    }
+    if (task.capability === "memory_delete") {
+      return await this.#memory.delete(
+        readString(task, "entryId"),
+        readString(task, "reason"),
+      );
+    }
+    if (task.capability === "memory_prune") {
+      return await this.#memory.pruneExpired(
+        typeof task.metadata.asOf === "string" ? task.metadata.asOf : undefined,
+      );
+    }
+    if (task.capability === "memory_contradictions") {
+      return await this.#memory.findContradictions();
     }
     throw new Error(`Unsupported memory capability: ${task.capability}`);
   }

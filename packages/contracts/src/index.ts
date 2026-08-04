@@ -215,16 +215,38 @@ export interface MemoryEntry {
   readonly contentSha256: string;
   readonly provenance: MemoryProvenance;
   readonly createdAt: string;
+  readonly expiresAt?: string;
 }
 
 export interface NewMemoryEntry {
   readonly content: string;
   readonly provenance: MemoryProvenance;
+  readonly expiresAt?: string;
 }
 
 export interface MemorySearchResult {
   readonly entry: MemoryEntry;
   readonly score: number;
+}
+
+export interface MemoryMutationReceipt {
+  readonly entryId: string;
+  readonly action: "redacted" | "deleted";
+  readonly priorContentSha256: string;
+  readonly reason: string;
+  readonly occurredAt: string;
+}
+
+export interface MemoryContradictionCandidate {
+  readonly sourceUri: string;
+  readonly entries: readonly MemoryEntry[];
+}
+
+export interface MemoryLifecycleProvider extends MemoryProvider {
+  redact(id: string, reason: string): Promise<MemoryMutationReceipt>;
+  delete(id: string, reason: string): Promise<MemoryMutationReceipt>;
+  pruneExpired(asOf?: string): Promise<readonly MemoryMutationReceipt[]>;
+  findContradictions(): Promise<readonly MemoryContradictionCandidate[]>;
 }
 
 export interface MemoryProvider {

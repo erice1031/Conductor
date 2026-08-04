@@ -55,7 +55,7 @@ approval for a draft pull request.
 - [x] Define a reproducible GBrain versus PostgreSQL/pgvector evaluation rubric
       and executable lexical baseline.
 - Run live GBrain and PostgreSQL/pgvector adapters against the shared benchmark.
-- Add retention, redaction, contradiction, and deletion workflows.
+- [x] Add retention, redaction, contradiction, and deletion workflows.
 - Store approved decisions and retrieve them during task planning.
 
 Exit criterion: multiple agents retrieve the same cited project decisions while

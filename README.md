@@ -183,13 +183,22 @@ interactive approval and mandatory provenance:
 ```bash
 npm run conductor -- remember operator-decision \
   "Use PostgreSQL for transactional production state"
+npm run conductor -- remember incident "Temporary context" \
+  --expires-at 2026-08-05T00:00:00.000Z
 npm run conductor -- recall "production database"
+npm run conductor -- memory-conflicts
+npm run conductor -- redact-memory <memory-id> "Contains a secret"
+npm run conductor -- delete-memory <memory-id> "Operator deletion request"
+npm run conductor -- prune-memory
 ```
 
 The task database receives only a content digest, never the knowledge text. Each
 memory entry records its source, capture time, originating task, and SHA-256
 content digest. Recall is read-only and returns ranked entries with their
-provenance.
+provenance. Redaction, permanent deletion, and retention pruning are high-risk,
+approval-gated tasks. Their receipts are stored with task execution and audit
+evidence. Conflict discovery conservatively reports differing active values that
+share one source URI.
 
 ## Security
 

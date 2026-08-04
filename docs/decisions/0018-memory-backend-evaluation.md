@@ -35,6 +35,10 @@ The repository's SQLite lexical store is the first executable baseline. Live
 GBrain and PostgreSQL/pgvector adapters must run the same fixture set before a
 performance decision is recorded.
 
+The operator approved PostgreSQL/pgvector as the baseline implementation target
+on 2026-08-04. GBrain remains an optional enriched-memory adapter. This
+architecture choice does not replace the live comparative benchmark.
+
 ## Consequences
 
 - Product capability comparisons remain distinct from measured benchmark

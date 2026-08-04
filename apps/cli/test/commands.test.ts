@@ -69,6 +69,46 @@ describe("parseCommand", () => {
       query: "production database",
       json: false,
     });
+    expect(
+      parseCommand([
+        "remember",
+        "incident",
+        "Temporary",
+        "context",
+        "--expires-at",
+        "2026-08-05T00:00:00.000Z",
+      ]),
+    ).toEqual({
+      kind: "remember",
+      source: "incident",
+      content: "Temporary context",
+      expiresAt: "2026-08-05T00:00:00.000Z",
+      json: false,
+    });
+    expect(
+      parseCommand(["redact-memory", "memory-1", "Contains", "a", "secret"]),
+    ).toEqual({
+      kind: "redact-memory",
+      entryId: "memory-1",
+      reason: "Contains a secret",
+      json: false,
+    });
+    expect(
+      parseCommand(["delete-memory", "memory-1", "Retention", "request"]),
+    ).toEqual({
+      kind: "delete-memory",
+      entryId: "memory-1",
+      reason: "Retention request",
+      json: false,
+    });
+    expect(parseCommand(["prune-memory"])).toEqual({
+      kind: "prune-memory",
+      json: false,
+    });
+    expect(parseCommand(["memory-conflicts"])).toEqual({
+      kind: "memory-conflicts",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -100,6 +140,18 @@ describe("parseCommand", () => {
       "remember requires a provenance source and content",
     );
     expect(() => parseCommand(["recall"])).toThrow("recall requires a query");
+    expect(() => parseCommand(["redact-memory", "memory-1"])).toThrow(
+      "requires a memory ID and reason",
+    );
+    expect(() => parseCommand(["delete-memory", "memory-1"])).toThrow(
+      "requires a memory ID and reason",
+    );
+    expect(() => parseCommand(["prune-memory", "invalid"])).toThrow(
+      "timestamp must be valid ISO time",
+    );
+    expect(() =>
+      parseCommand(["recall", "query", "--expires-at", "2026-08-05"]),
+    ).toThrow("only valid with remember");
   });
 
   it("parses durable task history commands", () => {
@@ -206,6 +258,51 @@ describe("renderHuman", () => {
     );
     expect(recalled).toContain("1.00  memory-1  operator");
     expect(recalled).toContain("Use PostgreSQL");
+  });
+
+  it("renders governed memory lifecycle outcomes", () => {
+    expect(
+      renderHuman(
+        {
+          kind: "redact-memory",
+          entryId: "memory-1",
+          reason: "Secret",
+          json: false,
+        },
+        {
+          result: {
+            output: {
+              entryId: "memory-1",
+              action: "redacted",
+              priorContentSha256: "abc123",
+              reason: "Secret",
+              occurredAt: "2026-08-04T00:00:00.000Z",
+            },
+          },
+        },
+      ),
+    ).toContain("Memory memory-1 redacted.");
+    expect(
+      renderHuman(
+        { kind: "prune-memory", json: false },
+        { result: { output: [{ entryId: "memory-1" }] } },
+      ),
+    ).toBe("Deleted 1 expired memory.");
+    expect(
+      renderHuman(
+        { kind: "memory-conflicts", json: false },
+        {
+          result: {
+            output: [
+              {
+                sourceUri: "conductor://decision/1",
+                entries: [{}, {}],
+              },
+            ],
+          },
+        },
+      ),
+    ).toContain("conductor://decision/1  2 differing entries");
   });
 
   it("renders an empty workspace inventory concisely", () => {
