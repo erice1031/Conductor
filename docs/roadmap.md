@@ -94,8 +94,8 @@ from one interface.
       accepting a routing candidate.
 - [x] Add a separate approval boundary for activating or rolling back a staged
       policy version.
-- Add time windows and workload-quality evaluation beyond outcome, latency,
-  token, and cost evidence.
+- [x] Add time windows and independent workload-quality evaluation beyond
+      outcome, latency, token, and cost evidence.
 
 Exit criterion: routing changes are evidence-backed, reviewable, and never
 silently applied.

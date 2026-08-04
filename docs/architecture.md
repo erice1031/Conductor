@@ -251,6 +251,13 @@ Running processes never hot-reload routing. Rolling back an active overlay marks
 it rolled back, so the next process start returns that capability to the
 configured baseline.
 
+Scorecards are bounded to the previous 30 days at query time. Independent
+quality evaluations are separate durable records keyed to the evaluated task,
+with evaluator identity, normalized score, summary, and timestamp. A provider
+needs at least three quality evaluations as well as five recent executions to
+qualify for a routing comparison. Quality leads ranking; success and latency
+break comparable-quality ties.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

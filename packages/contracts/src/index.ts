@@ -282,7 +282,26 @@ export interface ProviderScorecard {
   readonly totalTokens: number;
   readonly costedExecutions: number;
   readonly estimatedCostUsd: number;
+  readonly qualitySamples: number;
+  readonly averageQualityScore?: number;
+  readonly windowStartedAt: string;
   readonly lastSeenAt: string;
+}
+
+export interface QualityEvaluation {
+  readonly id: string;
+  readonly taskId: TaskId;
+  readonly evaluatorId: string;
+  readonly score: number;
+  readonly summary: string;
+  readonly recordedAt: string;
+}
+
+export interface QualityEvaluationStore {
+  saveQualityEvaluation(
+    evaluation: Omit<QualityEvaluation, "id"> & { readonly id?: string },
+  ): Promise<QualityEvaluation>;
+  listQualityEvaluations(taskId: TaskId): Promise<readonly QualityEvaluation[]>;
 }
 
 export type RoutingRecommendationStatus =

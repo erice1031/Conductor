@@ -200,6 +200,15 @@ describe("SqliteStore", () => {
           costReason: "Test pricing.",
           recordedAt: `2026-08-04T12:00:0${index}.000Z`,
         });
+        if (index < 3) {
+          await store.saveQualityEvaluation({
+            taskId: task.id,
+            evaluatorId: `independent-reviewer-${index}`,
+            score: provider === "reliable-cli" ? 0.9 : 0.6,
+            summary: "Independent benchmark evaluation.",
+            recordedAt: `2026-08-04T12:10:0${index}.000Z`,
+          });
+        }
       }
     }
     const isolated = (
@@ -218,6 +227,22 @@ describe("SqliteStore", () => {
       costReason: "No pricing.",
       recordedAt: "2026-08-04T12:01:00.000Z",
     });
+    const stale = (
+      await store.create({
+        goal: "Stale planning sample",
+        capability: "planning",
+      })
+    ).task;
+    await store.saveMetrics({
+      taskId: stale.id,
+      agentId: "reliable-cli-planner",
+      providerId: "reliable-cli",
+      outcome: "failed",
+      latencyMs: 9_999,
+      costStatus: "unavailable",
+      costReason: "Old evidence.",
+      recordedAt: "2025-01-01T00:00:00.000Z",
+    });
 
     expect(await store.listProviderScorecards(10)).toEqual(
       expect.arrayContaining([
@@ -230,6 +255,8 @@ describe("SqliteStore", () => {
           averageLatencyMs: 400,
           totalTokens: 75,
           costedExecutions: 5,
+          qualitySamples: 3,
+          averageQualityScore: 0.9,
         }),
         expect.objectContaining({
           providerId: "less-reliable-cli",

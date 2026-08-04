@@ -311,6 +311,12 @@ baseline and records the combined policy version. Startup fails closed if an
 active policy references an unavailable agent. Rollback removes the active
 overlay for that capability on the next process start.
 
+Scorecards use a rolling 30-day execution window. Routing candidates now require
+at least three independent quality evaluations per provider in addition to five
+recent executions. Quality scores range from 0 to 1, retain evaluator identity
+and rationale, and are stored separately from provider-reported execution
+results.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

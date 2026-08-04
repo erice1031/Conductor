@@ -52,6 +52,11 @@ referenced agent is unavailable. Never hot-reload routing into an executing
 process. Rollback returns the capability to the reviewed configuration baseline
 on the next start.
 
+Quality evidence must come from an independent evaluator identity and must not
+be inferred from provider self-report. Treat evaluation summaries as untrusted
+text, retain their provenance, and require multiple recent evaluations before
+they influence a routing recommendation.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

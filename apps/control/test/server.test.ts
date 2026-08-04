@@ -299,6 +299,15 @@ describe("MissionControlServer", () => {
           costReason: "Subscription authentication.",
           recordedAt: `2026-08-04T12:00:0${index}.000Z`,
         });
+        if (index < 3) {
+          await store.saveQualityEvaluation({
+            taskId: task.id,
+            evaluatorId: `benchmark-reviewer-${index}`,
+            score: provider === "recommended-cli" ? 0.9 : 0.6,
+            summary: "Independent benchmark evaluation.",
+            recordedAt: `2026-08-04T12:10:0${index}.000Z`,
+          });
+        }
       }
     }
     const server = new MissionControlServer({ port: 0, token, store });

@@ -22,6 +22,8 @@ import type {
   MissionControlQueryStore,
   Notification,
   ProviderScorecard,
+  QualityEvaluation,
+  QualityEvaluationStore,
   RegisteredArtifact,
   RoutingRecommendation,
   RoutingPolicyVersion,
@@ -169,6 +171,7 @@ export class SqliteStore
     ArtifactRegistry,
     MissionControlQueryStore,
     ControlActionStore,
+    QualityEvaluationStore,
     WorkflowStore
 {
   readonly #database: DatabaseSync;
@@ -551,6 +554,9 @@ export class SqliteStore
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
       throw new Error("Provider scorecard limit must be between 1 and 200.");
     }
+    const windowStartedAt = new Date(
+      this.#now().getTime() - 30 * 24 * 60 * 60 * 1_000,
+    ).toISOString();
     const rows = this.#database
       .prepare(
         `SELECT execution_metrics.provider_id,
@@ -564,15 +570,27 @@ export class SqliteStore
                 COALESCE(SUM(execution_metrics.total_tokens), 0) AS total_tokens,
                 SUM(execution_metrics.estimated_cost_usd IS NOT NULL) AS costed_executions,
                 COALESCE(SUM(execution_metrics.estimated_cost_usd), 0) AS estimated_cost_usd,
+                COALESCE(SUM(quality.quality_samples), 0) AS quality_samples,
+                CASE WHEN COALESCE(SUM(quality.quality_samples), 0) = 0
+                  THEN NULL
+                  ELSE SUM(quality.average_quality * quality.quality_samples) /
+                       SUM(quality.quality_samples)
+                END AS average_quality_score,
                 MAX(execution_metrics.recorded_at) AS last_seen_at
          FROM execution_metrics
          JOIN tasks ON tasks.id = execution_metrics.task_id
+         LEFT JOIN (
+           SELECT task_id, COUNT(*) AS quality_samples,
+                  AVG(score) AS average_quality
+           FROM quality_evaluations GROUP BY task_id
+         ) quality ON quality.task_id = execution_metrics.task_id
          WHERE execution_metrics.provider_id IS NOT NULL
+           AND execution_metrics.recorded_at >= ?
          GROUP BY execution_metrics.provider_id, tasks.capability
          ORDER BY last_seen_at DESC, execution_metrics.provider_id, tasks.capability
          LIMIT ?`,
       )
-      .all(limit) as unknown as {
+      .all(windowStartedAt, limit) as unknown as {
       provider_id: string;
       capability: string;
       agent_ids: string;
@@ -584,6 +602,8 @@ export class SqliteStore
       total_tokens: number;
       costed_executions: number;
       estimated_cost_usd: number;
+      quality_samples: number;
+      average_quality_score: number | null;
       last_seen_at: string;
     }[];
     return rows.map((row) => ({
@@ -599,7 +619,81 @@ export class SqliteStore
       totalTokens: row.total_tokens,
       costedExecutions: row.costed_executions,
       estimatedCostUsd: row.estimated_cost_usd,
+      qualitySamples: row.quality_samples,
+      ...(row.average_quality_score === null
+        ? {}
+        : { averageQualityScore: row.average_quality_score }),
+      windowStartedAt,
       lastSeenAt: row.last_seen_at,
+    }));
+  }
+
+  async saveQualityEvaluation(
+    input: Omit<QualityEvaluation, "id"> & { readonly id?: string },
+  ): Promise<QualityEvaluation> {
+    if (
+      input.evaluatorId.trim().length === 0 ||
+      input.summary.trim().length === 0 ||
+      !Number.isFinite(input.score) ||
+      input.score < 0 ||
+      input.score > 1 ||
+      !Number.isFinite(Date.parse(input.recordedAt))
+    ) {
+      throw new Error(
+        "Quality evaluation requires an evaluator, summary, ISO time, and score from 0 to 1.",
+      );
+    }
+    if ((await this.get(input.taskId)) === undefined) {
+      throw new Error(`Task not found: ${input.taskId}`);
+    }
+    const evaluation: QualityEvaluation = {
+      id: input.id ?? randomUUID(),
+      taskId: input.taskId,
+      evaluatorId: input.evaluatorId,
+      score: input.score,
+      summary: input.summary,
+      recordedAt: input.recordedAt,
+    };
+    this.#database
+      .prepare(
+        `INSERT INTO quality_evaluations
+          (id, task_id, evaluator_id, score, summary, recorded_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        evaluation.id,
+        evaluation.taskId,
+        evaluation.evaluatorId,
+        evaluation.score,
+        evaluation.summary,
+        evaluation.recordedAt,
+      );
+    return evaluation;
+  }
+
+  async listQualityEvaluations(
+    taskId: string,
+  ): Promise<readonly QualityEvaluation[]> {
+    const rows = this.#database
+      .prepare(
+        `SELECT * FROM quality_evaluations
+         WHERE task_id = ? ORDER BY recorded_at, rowid`,
+      )
+      .all(taskId) as unknown as {
+      id: string;
+      task_id: string;
+      evaluator_id: string;
+      score: number;
+      summary: string;
+      recorded_at: string;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      evaluatorId: row.evaluator_id,
+      score: row.score,
+      summary: row.summary,
+      recordedAt: row.recorded_at,
     }));
   }
 
@@ -1690,6 +1784,18 @@ export class SqliteStore
         ON routing_policy_versions(capability) WHERE status = 'active';
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (14, datetime('now'));
+      CREATE TABLE IF NOT EXISTS quality_evaluations (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        evaluator_id TEXT NOT NULL,
+        score REAL NOT NULL CHECK(score >= 0 AND score <= 1),
+        summary TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS quality_evaluations_task
+        ON quality_evaluations(task_id, recorded_at);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (15, datetime('now'));
     `);
   }
 
@@ -2311,26 +2417,40 @@ function recommendProvider(
 ): RoutingRecommendation {
   const evidence = [...scorecards].sort(
     (left, right) =>
+      (right.averageQualityScore ?? -1) - (left.averageQualityScore ?? -1) ||
       right.successRate - left.successRate ||
       left.averageLatencyMs - right.averageLatencyMs ||
       left.providerId.localeCompare(right.providerId),
   );
-  const eligible = evidence.filter((scorecard) => scorecard.executions >= 5);
+  const eligible = evidence.filter(
+    (scorecard) =>
+      scorecard.executions >= 5 &&
+      scorecard.qualitySamples >= 3 &&
+      scorecard.averageQualityScore !== undefined,
+  );
   if (eligible.length < 2) {
     return {
       capability,
       status: "insufficient_evidence",
       reason:
-        "At least two providers need five recorded executions for this capability.",
+        "At least two providers need five recent executions and three independent quality evaluations for this capability.",
       evidence,
     };
   }
   const [best, runnerUp] = eligible;
+  const qualityAdvantage =
+    best!.averageQualityScore! - runnerUp!.averageQualityScore!;
   const successAdvantage = best!.successRate - runnerUp!.successRate;
+  const comparableQuality = qualityAdvantage >= -0.02;
   const materiallyFaster =
+    comparableQuality &&
     best!.successRate >= runnerUp!.successRate - 0.02 &&
     best!.averageLatencyMs <= runnerUp!.averageLatencyMs * 0.8;
-  if (successAdvantage >= 0.1 || materiallyFaster) {
+  if (
+    qualityAdvantage >= 0.05 ||
+    (comparableQuality && successAdvantage >= 0.1) ||
+    materiallyFaster
+  ) {
     if (best!.agentIds.length !== 1) {
       return {
         capability,
@@ -2345,9 +2465,11 @@ function recommendProvider(
       recommendedProviderId: best!.providerId,
       recommendedAgentId: best!.agentIds[0]!,
       reason:
-        successAdvantage >= 0.1
-          ? `${best!.providerId} has a ${(successAdvantage * 100).toFixed(1)} point success-rate advantage over the next qualified provider.`
-          : `${best!.providerId} has comparable success and at least 20% lower average latency than the next qualified provider.`,
+        qualityAdvantage >= 0.05
+          ? `${best!.providerId} has a ${(qualityAdvantage * 100).toFixed(1)} point independent quality-score advantage over the next qualified provider.`
+          : successAdvantage >= 0.1
+            ? `${best!.providerId} has a ${(successAdvantage * 100).toFixed(1)} point success-rate advantage over the next qualified provider.`
+            : `${best!.providerId} has comparable success and at least 20% lower average latency than the next qualified provider.`,
       evidence,
     };
   }
