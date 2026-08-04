@@ -21,7 +21,9 @@ import type {
   NewTask,
   MissionControlQueryStore,
   Notification,
+  ProviderScorecard,
   RegisteredArtifact,
+  RoutingRecommendation,
   Task,
   TaskCreation,
   TaskDetails,
@@ -525,6 +527,84 @@ export class SqliteStore
       goal: string;
     }[];
     return rows.map((row) => toNotification(row));
+  }
+
+  async listProviderScorecards(
+    limit: number,
+  ): Promise<readonly ProviderScorecard[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Provider scorecard limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare(
+        `SELECT execution_metrics.provider_id,
+                tasks.capability,
+                group_concat(DISTINCT execution_metrics.agent_id) AS agent_ids,
+                COUNT(*) AS executions,
+                SUM(execution_metrics.outcome = 'succeeded') AS succeeded,
+                SUM(execution_metrics.outcome = 'failed') AS failed,
+                SUM(execution_metrics.outcome = 'cancelled') AS cancelled,
+                AVG(execution_metrics.latency_ms) AS average_latency_ms,
+                COALESCE(SUM(execution_metrics.total_tokens), 0) AS total_tokens,
+                SUM(execution_metrics.estimated_cost_usd IS NOT NULL) AS costed_executions,
+                COALESCE(SUM(execution_metrics.estimated_cost_usd), 0) AS estimated_cost_usd,
+                MAX(execution_metrics.recorded_at) AS last_seen_at
+         FROM execution_metrics
+         JOIN tasks ON tasks.id = execution_metrics.task_id
+         WHERE execution_metrics.provider_id IS NOT NULL
+         GROUP BY execution_metrics.provider_id, tasks.capability
+         ORDER BY last_seen_at DESC, execution_metrics.provider_id, tasks.capability
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as {
+      provider_id: string;
+      capability: string;
+      agent_ids: string;
+      executions: number;
+      succeeded: number;
+      failed: number;
+      cancelled: number;
+      average_latency_ms: number;
+      total_tokens: number;
+      costed_executions: number;
+      estimated_cost_usd: number;
+      last_seen_at: string;
+    }[];
+    return rows.map((row) => ({
+      providerId: row.provider_id,
+      capability: row.capability,
+      agentIds: row.agent_ids.split(",").sort(),
+      executions: row.executions,
+      succeeded: row.succeeded,
+      failed: row.failed,
+      cancelled: row.cancelled,
+      successRate: row.succeeded / row.executions,
+      averageLatencyMs: Math.round(row.average_latency_ms),
+      totalTokens: row.total_tokens,
+      costedExecutions: row.costed_executions,
+      estimatedCostUsd: row.estimated_cost_usd,
+      lastSeenAt: row.last_seen_at,
+    }));
+  }
+
+  async listRoutingRecommendations(
+    limit: number,
+  ): Promise<readonly RoutingRecommendation[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error(
+        "Routing recommendation limit must be between 1 and 200.",
+      );
+    }
+    const byCapability = new Map<string, ProviderScorecard[]>();
+    for (const scorecard of await this.listProviderScorecards(200)) {
+      const current = byCapability.get(scorecard.capability) ?? [];
+      current.push(scorecard);
+      byCapability.set(scorecard.capability, current);
+    }
+    return [...byCapability.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .slice(0, limit)
+      .map(([capability, evidence]) => recommendProvider(capability, evidence));
   }
 
   async registerArtifact(
@@ -1963,6 +2043,52 @@ function toNotification(row: {
     default:
       throw new Error(`Unsupported notification event type: ${row.type}`);
   }
+}
+
+function recommendProvider(
+  capability: string,
+  scorecards: readonly ProviderScorecard[],
+): RoutingRecommendation {
+  const evidence = [...scorecards].sort(
+    (left, right) =>
+      right.successRate - left.successRate ||
+      left.averageLatencyMs - right.averageLatencyMs ||
+      left.providerId.localeCompare(right.providerId),
+  );
+  const eligible = evidence.filter((scorecard) => scorecard.executions >= 5);
+  if (eligible.length < 2) {
+    return {
+      capability,
+      status: "insufficient_evidence",
+      reason:
+        "At least two providers need five recorded executions for this capability.",
+      evidence,
+    };
+  }
+  const [best, runnerUp] = eligible;
+  const successAdvantage = best!.successRate - runnerUp!.successRate;
+  const materiallyFaster =
+    best!.successRate >= runnerUp!.successRate - 0.02 &&
+    best!.averageLatencyMs <= runnerUp!.averageLatencyMs * 0.8;
+  if (successAdvantage >= 0.1 || materiallyFaster) {
+    return {
+      capability,
+      status: "candidate",
+      recommendedProviderId: best!.providerId,
+      reason:
+        successAdvantage >= 0.1
+          ? `${best!.providerId} has a ${(successAdvantage * 100).toFixed(1)} point success-rate advantage over the next qualified provider.`
+          : `${best!.providerId} has comparable success and at least 20% lower average latency than the next qualified provider.`,
+      evidence,
+    };
+  }
+  return {
+    capability,
+    status: "no_change",
+    reason:
+      "No provider has a material success-rate or latency advantage in the recorded evidence.",
+    evidence,
+  };
 }
 
 function validateWorkflow(input: NewWorkflowGraph): void {

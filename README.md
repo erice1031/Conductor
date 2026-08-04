@@ -291,6 +291,12 @@ channel is the authenticated in-app feed. Future outbound channels receive a
 typed notification through a delivery-only port; they cannot execute tasks,
 decide approvals, or call Mission Control controls.
 
+Provider scorecards aggregate durable execution outcomes by provider and
+capability, including success rate, latency, token use, and estimated-cost
+coverage. Routing recommendations require at least five executions from two
+providers for the same capability. They are advisory evidence only: Conductor
+does not rewrite routing configuration or change the active policy.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

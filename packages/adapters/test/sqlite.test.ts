@@ -177,6 +177,85 @@ describe("SqliteStore", () => {
     store.close();
   });
 
+  it("builds provider scorecards and advisory routing candidates", async () => {
+    const store = new SqliteStore(":memory:");
+    for (const provider of ["reliable-cli", "less-reliable-cli"]) {
+      for (let index = 0; index < 5; index += 1) {
+        const task = (
+          await store.create({
+            goal: `${provider} planning sample ${index}`,
+            capability: "planning",
+          })
+        ).task;
+        const succeeded = provider === "reliable-cli" || index < 3;
+        await store.saveMetrics({
+          taskId: task.id,
+          agentId: `${provider}-planner`,
+          providerId: provider,
+          outcome: succeeded ? "succeeded" : "failed",
+          latencyMs: provider === "reliable-cli" ? 400 : 800,
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          estimatedCostUsd: 0.01,
+          costStatus: "estimated",
+          costReason: "Test pricing.",
+          recordedAt: `2026-08-04T12:00:0${index}.000Z`,
+        });
+      }
+    }
+    const isolated = (
+      await store.create({
+        goal: "Review sample",
+        capability: "code_review",
+      })
+    ).task;
+    await store.saveMetrics({
+      taskId: isolated.id,
+      agentId: "reviewer",
+      providerId: "reliable-cli",
+      outcome: "succeeded",
+      latencyMs: 300,
+      costStatus: "unavailable",
+      costReason: "No pricing.",
+      recordedAt: "2026-08-04T12:01:00.000Z",
+    });
+
+    expect(await store.listProviderScorecards(10)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          providerId: "reliable-cli",
+          capability: "planning",
+          executions: 5,
+          succeeded: 5,
+          successRate: 1,
+          averageLatencyMs: 400,
+          totalTokens: 75,
+          costedExecutions: 5,
+        }),
+        expect.objectContaining({
+          providerId: "less-reliable-cli",
+          capability: "planning",
+          executions: 5,
+          succeeded: 3,
+          successRate: 0.6,
+        }),
+      ]),
+    );
+    expect(await store.listRoutingRecommendations(10)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          capability: "planning",
+          status: "candidate",
+          recommendedProviderId: "reliable-cli",
+        }),
+        expect.objectContaining({
+          capability: "code_review",
+          status: "insufficient_evidence",
+        }),
+      ]),
+    );
+    store.close();
+  });
+
   it("persists acyclic workflow graphs and schedules dependency-ready steps", async () => {
     const path = join(
       mkdtempSync(join(tmpdir(), "conductor-workflow-")),

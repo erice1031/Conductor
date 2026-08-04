@@ -36,6 +36,11 @@ durable audit event, but must not expose task execution, approval decisions, or
 Mission Control action confirmation. Treat inbound messages from any future
 notification integration as untrusted input entering a separate policy gate.
 
+Provider scorecards and routing recommendations are read-only evidence.
+Recommendation generation must never mutate configuration, select the agent for
+an active task, or bypass the deterministic versioned router. Applying a future
+routing change requires an independently approved policy update.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

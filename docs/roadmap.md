@@ -86,9 +86,20 @@ and explains every routing and retry decision.
 Exit criterion: an operator can understand and control every active workflow
 from one interface.
 
+## Milestone 6 — Evidence-based routing
+
+- [x] Add provider scorecards from durable execution evidence.
+- [x] Add recommendation-only routing candidates with minimum sample thresholds.
+- Require explicit approval and a new policy version before applying a routing
+  change.
+- Add time windows and workload-quality evaluation beyond outcome, latency,
+  token, and cost evidence.
+
+Exit criterion: routing changes are evidence-backed, reviewable, and never
+silently applied.
+
 ## Later
 
-Provider scorecards, recommended routing adjustments, scheduling, OpenClaw,
-Synology, GitHub, MCP, Gmail, Calendar, Slack, Home Assistant, and plugin
-discovery are later integrations. Each must pass the same contracts, security
-model, and audit requirements.
+Scheduling, OpenClaw, Synology, GitHub, MCP, Gmail, Calendar, Slack, Home
+Assistant, and plugin discovery are later integrations. Each must pass the same
+contracts, security model, and audit requirements.

@@ -269,10 +269,41 @@ export interface AgentHealth {
   readonly lastSeenAt: string;
 }
 
+export interface ProviderScorecard {
+  readonly providerId: string;
+  readonly capability: string;
+  readonly agentIds: readonly AgentId[];
+  readonly executions: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly successRate: number;
+  readonly averageLatencyMs: number;
+  readonly totalTokens: number;
+  readonly costedExecutions: number;
+  readonly estimatedCostUsd: number;
+  readonly lastSeenAt: string;
+}
+
+export type RoutingRecommendationStatus =
+  "candidate" | "insufficient_evidence" | "no_change";
+
+export interface RoutingRecommendation {
+  readonly capability: string;
+  readonly status: RoutingRecommendationStatus;
+  readonly recommendedProviderId?: string;
+  readonly reason: string;
+  readonly evidence: readonly ProviderScorecard[];
+}
+
 export interface MissionControlQueryStore {
   listPendingApprovals(limit: number): Promise<readonly Task[]>;
   listAgentHealth(limit: number): Promise<readonly AgentHealth[]>;
   listNotifications(limit: number): Promise<readonly Notification[]>;
+  listProviderScorecards(limit: number): Promise<readonly ProviderScorecard[]>;
+  listRoutingRecommendations(
+    limit: number,
+  ): Promise<readonly RoutingRecommendation[]>;
 }
 
 export type NotificationKind =

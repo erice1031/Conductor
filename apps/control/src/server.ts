@@ -173,6 +173,20 @@ export class MissionControlServer {
           await this.#store.listNotifications(limit(url)),
         );
       }
+      if (url.pathname === "/api/provider-scorecards") {
+        return json(
+          response,
+          200,
+          await this.#store.listProviderScorecards(limit(url)),
+        );
+      }
+      if (url.pathname === "/api/routing-recommendations") {
+        return json(
+          response,
+          200,
+          await this.#store.listRoutingRecommendations(limit(url)),
+        );
+      }
       const taskId = routeId(url.pathname, "/api/tasks/");
       if (taskId !== undefined) {
         const details = await this.#store.getTaskDetails(taskId);

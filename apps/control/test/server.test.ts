@@ -111,6 +111,25 @@ describe("MissionControlServer", () => {
         taskId: task.id,
       }),
     ]);
+    const scorecards = await fetch(`${base}/api/provider-scorecards`, {
+      headers,
+    });
+    expect((await scorecards.json()) as unknown).toEqual([
+      expect.objectContaining({
+        providerId: "codex-cli",
+        capability: "planning",
+        executions: 1,
+      }),
+    ]);
+    const recommendations = await fetch(`${base}/api/routing-recommendations`, {
+      headers,
+    });
+    expect((await recommendations.json()) as unknown).toEqual([
+      expect.objectContaining({
+        capability: "planning",
+        status: "insufficient_evidence",
+      }),
+    ]);
     const proposalResponse = await fetch(`${base}/api/actions`, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },

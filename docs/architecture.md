@@ -229,6 +229,13 @@ attention feed. The outbound notification port is deliberately delivery-only: a
 channel receives a typed notification and has no task, approval, or control
 capability. External channel adapters and delivery retries are later concerns.
 
+Provider scorecards aggregate execution metrics by provider and task capability.
+Recommendation generation requires at least two providers with five samples
+each, then identifies only material success-rate or latency differences. The
+result is advisory data in Mission Control, not a routing decision. Applying it
+requires a separate explicit approval flow and a new deterministic policy
+version.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,
