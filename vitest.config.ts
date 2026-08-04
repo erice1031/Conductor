@@ -5,6 +5,6 @@ export default defineConfig({
     coverage: {
       reporter: ["text", "html"],
     },
-    include: ["packages/**/test/**/*.test.ts"],
+    include: ["packages/**/test/**/*.test.ts", "apps/**/test/**/*.test.ts"],
   },
 });

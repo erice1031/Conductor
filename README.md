@@ -38,7 +38,7 @@ Requirements: Node.js 22 or newer and npm 11 or newer.
 ```bash
 npm install
 npm run check
-npm run dev -- "Plan the first provider integration"
+npm run conductor -- help
 ```
 
 The CLI invokes the locally installed Codex CLI in non-interactive mode and
@@ -52,14 +52,14 @@ only when an offline smoke test is needed.
 Planning is read-only:
 
 ```bash
-npm run dev -- "Plan a durable job queue"
+npm run conductor -- plan "Plan a durable job queue"
 ```
 
 Builder tasks require interactive approval, then receive workspace-write only
 inside a detached worktree:
 
 ```bash
-npm run dev -- --build "Add a health-check command"
+npm run conductor -- build "Add a health-check command"
 ```
 
 Builder output remains uncommitted for inspection. Conductor does not push,
@@ -68,7 +68,7 @@ merge, deploy, or force-delete a modified worktree.
 Review a completed builder worktree by its builder task ID:
 
 ```bash
-npm run dev -- --review <builder-task-id>
+npm run conductor -- review <builder-task-id>
 ```
 
 The reviewer starts a separate ephemeral Codex review session using the
@@ -78,10 +78,10 @@ without modifying files.
 Manage builder workspaces:
 
 ```bash
-npm run dev -- --workspaces
-npm run dev -- --inspect <builder-task-id>
-npm run dev -- --accept <builder-task-id> conductor/my-feature
-npm run dev -- --discard <builder-task-id>
+npm run conductor -- workspaces
+npm run conductor -- inspect <builder-task-id>
+npm run conductor -- accept <builder-task-id> conductor/my-feature
+npm run conductor -- discard <builder-task-id>
 ```
 
 Listing and inspection are read-only. Accepting creates and checks out the named
@@ -92,12 +92,16 @@ require interactive approval and are audited.
 Run the complete build-review workflow from an interactive terminal:
 
 ```bash
-npm run dev -- --workflow "Implement the requested coding change"
+npm run conductor -- run "Implement the requested coding change"
 ```
 
 It obtains build approval, runs the builder in a new worktree, then starts a
 separate read-only review. It prints the workspace ID and explicit inspect,
 accept, or discard commands without choosing a lifecycle action automatically.
+
+Add `--json` to any operational command for the complete machine-readable task,
+execution, and audit envelope. The previous `--workflow`, `--build`, and related
+flags remain compatible during the transition.
 
 ## Status
 

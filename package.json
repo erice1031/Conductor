@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc -b",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
+    "conductor": "tsx apps/cli/src/index.ts",
     "dev": "tsx apps/cli/src/index.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
