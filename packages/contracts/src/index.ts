@@ -46,9 +46,14 @@ export type WorkflowAccessMode = "read" | "write";
 export interface WorkflowStep {
   readonly key: string;
   readonly taskId: TaskId;
+  readonly initialTaskId: TaskId;
   readonly status: WorkflowStepStatus;
   readonly access: WorkflowAccessMode;
   readonly concurrencyKey: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly leaseOwner?: string;
+  readonly leaseExpiresAt?: string;
   readonly dependsOn: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -73,6 +78,7 @@ export interface NewWorkflowGraph {
     readonly taskId: TaskId;
     readonly access?: WorkflowAccessMode;
     readonly concurrencyKey?: string;
+    readonly maxAttempts?: number;
     readonly dependsOn?: readonly string[];
   }[];
   readonly metadata?: Readonly<Record<string, unknown>>;
@@ -90,6 +96,18 @@ export interface WorkflowStore {
     stepKey: string,
     from: readonly WorkflowStepStatus[],
     to: WorkflowStepStatus,
+  ): Promise<WorkflowGraph>;
+  claimWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    owner: string,
+    leaseMs: number,
+  ): Promise<WorkflowGraph>;
+  reconcileWorkflow(workflowId: string, asOf?: string): Promise<WorkflowGraph>;
+  retryReadOnlyWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    newTaskId: TaskId,
   ): Promise<WorkflowGraph>;
 }
 

@@ -141,8 +141,10 @@ together.
 Step status advances separately from task status so operators can distinguish
 dependency blocking from agent execution. The build-review workflow records
 `build -> review` durably and exposes it with
-`conductor workflow <workflow-id>`. Leases and reconciliation for processes that
-stop while a step is running are a later slice.
+`conductor workflow <workflow-id>`. A worker atomically claims a ready step with
+a bounded lease. Operators can use `conductor reconcile-workflow <workflow-id>`
+to mark expired running steps failed without assuming whether their effects
+completed.
 
 Each step also declares `read` or `write` access and a concurrency key naming
 the protected resource. Reads may run together, while writes exclude every other
@@ -150,6 +152,12 @@ ready or running access with the same key. A waiting writer prevents later reads
 from bypassing it. Missing declarations default to `write/default`, which favors
 safety over concurrency. A bounded executor runs compatible ready steps as one
 wave and records all outcomes before scheduling the next wave.
+
+Retry policy is part of the durable graph. Write steps have one attempt and
+cannot be automatically replayed. Read-only steps may point to a fresh task
+after failure until their bounded `maxAttempts` value is reached. Engineering
+review uses at most three attempts; review findings are valid results and do not
+trigger retries. Retries are reserved for failed reviewer execution.
 
 ## Memory
 

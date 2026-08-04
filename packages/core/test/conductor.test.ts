@@ -453,6 +453,63 @@ describe("EngineeringWorkflow", () => {
     store.close();
   });
 
+  it("retries failed read-only reviews up to the durable attempt limit", async () => {
+    const store = new SqliteStore(":memory:");
+    const builderExecute = vi.fn(async () => ({ workspace: "task" }));
+    const reviewerExecute = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("review transport failed"))
+      .mockRejectedValueOnce(new Error("review transport failed again"))
+      .mockResolvedValueOnce({ findings: [] });
+    const conductor = new Conductor({
+      agents: [
+        {
+          descriptor: {
+            id: "builder",
+            name: "Builder",
+            capabilities: ["coding"],
+            providerId: "test",
+          },
+          execute: builderExecute,
+        },
+        {
+          descriptor: {
+            id: "reviewer",
+            name: "Reviewer",
+            capabilities: ["code_review"],
+            providerId: "test",
+          },
+          execute: reviewerExecute,
+        },
+      ],
+      approvals: approval,
+      router: new DeterministicTaskRouter([
+        { capability: "coding", agentId: "builder", priority: 100 },
+        { capability: "code_review", agentId: "reviewer", priority: 100 },
+      ]),
+      tasks: store,
+      executions: store,
+    });
+
+    const runner = new EngineeringWorkflow(conductor, store);
+    const result = await runner.run("Retry review", "review-retry");
+    const replay = await runner.run("Retry review", "review-retry");
+
+    expect(result.workflow?.status).toBe("succeeded");
+    expect(result.workflow?.steps[1]).toMatchObject({
+      status: "succeeded",
+      attempt: 3,
+      maxAttempts: 3,
+      taskId: result.reviewTask.id,
+    });
+    expect(result.reviewTask.metadata.retryAttempt).toBe(3);
+    expect(replay.workflow?.id).toBe(result.workflow?.id);
+    expect(replay.reviewTask.id).toBe(result.reviewTask.id);
+    expect(builderExecute).toHaveBeenCalledOnce();
+    expect(reviewerExecute).toHaveBeenCalledTimes(3);
+    store.close();
+  });
+
   it("does not create a review when build approval is denied", async () => {
     const execute = vi.fn(async () => ({}));
     const conductor = new Conductor({

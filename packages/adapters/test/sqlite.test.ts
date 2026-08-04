@@ -326,4 +326,99 @@ describe("SqliteStore", () => {
     ).toEqual(["read-later"]);
     store.close();
   });
+
+  it("reconciles expired leases and permits only bounded read retries", async () => {
+    let now = new Date("2026-08-04T12:00:00.000Z");
+    const store = new SqliteStore(":memory:", () => now);
+    const first = (
+      await store.create({ goal: "Review once", capability: "review" })
+    ).task;
+    const replacement = (
+      await store.create({ goal: "Review again", capability: "review" })
+    ).task;
+    const workflow = await store.createWorkflow({
+      name: "recover-review",
+      steps: [
+        {
+          key: "review",
+          taskId: first.id,
+          access: "read",
+          concurrencyKey: "repository",
+          maxAttempts: 2,
+        },
+      ],
+    });
+
+    await store.scheduleReadySteps(workflow.id);
+    const claimed = await store.claimWorkflowStep(
+      workflow.id,
+      "review",
+      "test-worker",
+      1_000,
+    );
+    expect(claimed.steps[0]).toMatchObject({
+      status: "running",
+      attempt: 1,
+      maxAttempts: 2,
+      leaseOwner: "test-worker",
+      leaseExpiresAt: "2026-08-04T12:00:01.000Z",
+    });
+    now = new Date("2026-08-04T12:00:00.999Z");
+    expect((await store.reconcileWorkflow(workflow.id)).steps[0]?.status).toBe(
+      "running",
+    );
+    now = new Date("2026-08-04T12:00:01.000Z");
+    const reconciled = await store.reconcileWorkflow(workflow.id);
+    expect(reconciled.status).toBe("failed");
+    expect(reconciled.steps[0]?.leaseOwner).toBeUndefined();
+    expect(reconciled.steps[0]?.status).toBe("failed");
+
+    const retried = await store.retryReadOnlyWorkflowStep(
+      workflow.id,
+      "review",
+      replacement.id,
+    );
+    expect(retried.status).toBe("running");
+    expect(retried.steps[0]).toMatchObject({
+      taskId: replacement.id,
+      initialTaskId: first.id,
+      status: "pending",
+      attempt: 2,
+      maxAttempts: 2,
+    });
+    await store.scheduleReadySteps(workflow.id);
+    await store.claimWorkflowStep(workflow.id, "review", "test-worker", 1_000);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "review",
+      ["running"],
+      "failed",
+    );
+    await expect(
+      store.retryReadOnlyWorkflowStep(
+        workflow.id,
+        "review",
+        (await store.create({ goal: "Third review", capability: "review" }))
+          .task.id,
+      ),
+    ).rejects.toThrow("not eligible for a read-only retry");
+
+    const write = (
+      await store.create({ goal: "Mutate repository", capability: "write" })
+    ).task;
+    await expect(
+      store.createWorkflow({
+        name: "unsafe-write-retry",
+        steps: [
+          {
+            key: "write",
+            taskId: write.id,
+            access: "write",
+            maxAttempts: 2,
+          },
+        ],
+      }),
+    ).rejects.toThrow("cannot be automatically retried");
+    store.close();
+  });
 });

@@ -193,12 +193,27 @@ describe("parseCommand", () => {
       workflowId: "workflow-1",
       json: false,
     });
+    expect(
+      parseCommand([
+        "reconcile-workflow",
+        "workflow-1",
+        "2026-08-04T12:00:00.000Z",
+      ]),
+    ).toEqual({
+      kind: "reconcile-workflow",
+      workflowId: "workflow-1",
+      asOf: "2026-08-04T12:00:00.000Z",
+      json: false,
+    });
     expect(() => parseCommand(["tasks", "201"])).toThrow(
       "tasks limit must be an integer between 1 and 200",
     );
     expect(() => parseCommand(["workflow"])).toThrow(
       "workflow requires one workflow ID",
     );
+    expect(() =>
+      parseCommand(["reconcile-workflow", "workflow-1", "not-a-date"]),
+    ).toThrow("reconcile-workflow timestamp must be valid ISO time");
   });
 });
 
@@ -492,9 +507,14 @@ describe("renderHuman", () => {
               {
                 key: "review",
                 taskId: "task-2",
+                initialTaskId: "task-0",
                 status: "ready",
                 access: "read",
                 concurrencyKey: "repository",
+                attempt: 2,
+                maxAttempts: 3,
+                leaseOwner: "worker-1",
+                leaseExpiresAt: "2026-08-04T12:15:00.000Z",
                 dependsOn: ["build"],
               },
             ],
@@ -506,5 +526,7 @@ describe("renderHuman", () => {
     expect(rendered).toContain("succeeded  build");
     expect(rendered).toContain("ready  review");
     expect(rendered).toContain("depends=build");
+    expect(rendered).toContain("attempt=2/3");
+    expect(rendered).toContain("lease=worker-1");
   });
 });

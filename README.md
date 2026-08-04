@@ -216,7 +216,17 @@ npm run conductor -- workflow <workflow-id>
 ```
 
 This shows each durable step, task ID, status, and dependency. In-flight lease
-recovery is intentionally deferred to the reconciliation milestone.
+owners, expirations, and retry attempts are also visible. An operator can
+explicitly reconcile expired running steps:
+
+```bash
+npm run conductor -- reconcile-workflow <workflow-id>
+```
+
+Reconciliation fails expired steps closed; it does not silently rerun work. Only
+read-only review steps may be retried automatically, with a fresh durable task
+and a maximum of three attempts. Write steps are never automatically retried
+because their effects may have occurred before interruption.
 
 Workflow steps also expose their access mode and concurrency key. Compatible
 reads can execute in a bounded parallel wave; writes exclude other access to the

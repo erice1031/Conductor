@@ -43,6 +43,7 @@ interface TaskRow {
 interface AuditRow {
   id: string;
   task_id: string;
+  initial_task_id: string | null;
   type: string;
   occurred_at: string;
   attributes: string;
@@ -99,9 +100,14 @@ interface WorkflowStepRow {
   workflow_id: string;
   key: string;
   task_id: string;
+  initial_task_id: string | null;
   status: WorkflowStepStatus;
   access_mode: WorkflowAccessMode;
   concurrency_key: string;
+  attempt: number;
+  max_attempts: number;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -443,8 +449,8 @@ export class SqliteStore
       const insertStep = this.#database.prepare(
         `INSERT INTO workflow_steps
           (workflow_id, key, task_id, status, access_mode, concurrency_key,
-           created_at, updated_at)
-         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
+           initial_task_id, attempt, max_attempts, created_at, updated_at)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, 1, ?, ?, ?)`,
       );
       const insertDependency = this.#database.prepare(
         `INSERT INTO workflow_dependencies
@@ -458,6 +464,8 @@ export class SqliteStore
           step.taskId,
           step.access ?? "write",
           step.concurrencyKey ?? "default",
+          step.taskId,
+          step.maxAttempts ?? 1,
           timestamp,
           timestamp,
         );
@@ -493,9 +501,16 @@ export class SqliteStore
     const steps = rows.map((row): WorkflowStep => ({
       key: row.key,
       taskId: row.task_id,
+      initialTaskId: row.initial_task_id ?? row.task_id,
       status: row.status,
       access: row.access_mode,
       concurrencyKey: row.concurrency_key,
+      attempt: row.attempt,
+      maxAttempts: row.max_attempts,
+      ...(row.lease_owner === null ? {} : { leaseOwner: row.lease_owner }),
+      ...(row.lease_expires_at === null
+        ? {}
+        : { leaseExpiresAt: row.lease_expires_at }),
       dependsOn: (
         dependencyStatement.all(id, row.key) as unknown as {
           depends_on_key: string;
@@ -646,7 +661,9 @@ export class SqliteStore
     try {
       const result = this.#database
         .prepare(
-          `UPDATE workflow_steps SET status = ?, updated_at = ?
+          `UPDATE workflow_steps
+           SET status = ?, updated_at = ?,
+               lease_owner = NULL, lease_expires_at = NULL
            WHERE workflow_id = ? AND key = ?
              AND status IN (${placeholders})`,
         )
@@ -657,6 +674,116 @@ export class SqliteStore
         );
       }
       this.#updateWorkflowStatus(workflowId, timestamp);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.getWorkflow(workflowId))!;
+  }
+
+  async claimWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    owner: string,
+    leaseMs: number,
+  ): Promise<WorkflowGraph> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(owner)) {
+      throw new Error("Workflow lease owner is invalid.");
+    }
+    if (!Number.isInteger(leaseMs) || leaseMs < 1_000 || leaseMs > 86_400_000) {
+      throw new Error("Workflow lease must be between 1 second and 24 hours.");
+    }
+    const claimedAt = this.#now();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.#database
+        .prepare(
+          `UPDATE workflow_steps
+           SET status = 'running', updated_at = ?,
+               lease_owner = ?, lease_expires_at = ?
+           WHERE workflow_id = ? AND key = ? AND status = 'ready'`,
+        )
+        .run(
+          claimedAt.toISOString(),
+          owner,
+          new Date(claimedAt.getTime() + leaseMs).toISOString(),
+          workflowId,
+          stepKey,
+        );
+      if (result.changes !== 1) {
+        throw new Error(
+          `Workflow step ${workflowId}/${stepKey} is not ready to claim.`,
+        );
+      }
+      this.#updateWorkflowStatus(workflowId, claimedAt.toISOString());
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.getWorkflow(workflowId))!;
+  }
+
+  async reconcileWorkflow(
+    workflowId: string,
+    asOf = this.#now().toISOString(),
+  ): Promise<WorkflowGraph> {
+    if (!Number.isFinite(Date.parse(asOf))) {
+      throw new Error("Workflow reconciliation time must be an ISO timestamp.");
+    }
+    if ((await this.getWorkflow(workflowId)) === undefined) {
+      throw new Error(`Workflow not found: ${workflowId}`);
+    }
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      this.#database
+        .prepare(
+          `UPDATE workflow_steps
+           SET status = 'failed', updated_at = ?,
+               lease_owner = NULL, lease_expires_at = NULL
+           WHERE workflow_id = ? AND status = 'running'
+             AND lease_expires_at IS NOT NULL
+             AND lease_expires_at <= ?`,
+        )
+        .run(asOf, workflowId, asOf);
+      this.#updateWorkflowStatus(workflowId, asOf);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.getWorkflow(workflowId))!;
+  }
+
+  async retryReadOnlyWorkflowStep(
+    workflowId: string,
+    stepKey: string,
+    newTaskId: string,
+  ): Promise<WorkflowGraph> {
+    const timestamp = this.#now().toISOString();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.#database
+        .prepare(
+          `UPDATE workflow_steps
+           SET task_id = ?, status = 'pending', attempt = attempt + 1,
+               updated_at = ?, lease_owner = NULL, lease_expires_at = NULL
+           WHERE workflow_id = ? AND key = ? AND status = 'failed'
+             AND access_mode = 'read' AND attempt < max_attempts`,
+        )
+        .run(newTaskId, timestamp, workflowId, stepKey);
+      if (result.changes !== 1) {
+        throw new Error(
+          `Workflow step ${workflowId}/${stepKey} is not eligible for a read-only retry.`,
+        );
+      }
+      this.#database
+        .prepare(
+          `UPDATE workflows SET status = 'running', updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(timestamp, workflowId);
       this.#database.exec("COMMIT");
     } catch (error) {
       this.#database.exec("ROLLBACK");
@@ -835,9 +962,14 @@ export class SqliteStore
         workflow_id TEXT NOT NULL REFERENCES workflows(id),
         key TEXT NOT NULL,
         task_id TEXT NOT NULL REFERENCES tasks(id),
+        initial_task_id TEXT,
         status TEXT NOT NULL,
         access_mode TEXT NOT NULL DEFAULT 'write',
         concurrency_key TEXT NOT NULL DEFAULT 'default',
+        attempt INTEGER NOT NULL DEFAULT 1,
+        max_attempts INTEGER NOT NULL DEFAULT 1,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (workflow_id, key),
@@ -873,9 +1005,45 @@ export class SqliteStore
         "ALTER TABLE workflow_steps ADD COLUMN concurrency_key TEXT NOT NULL DEFAULT 'default';",
       );
     }
+    if (!workflowStepColumns.some((column) => column.name === "attempt")) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;",
+      );
+    }
+    if (
+      !workflowStepColumns.some((column) => column.name === "initial_task_id")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN initial_task_id TEXT;",
+      );
+      this.#database.exec(
+        "UPDATE workflow_steps SET initial_task_id = task_id WHERE initial_task_id IS NULL;",
+      );
+    }
+    if (!workflowStepColumns.some((column) => column.name === "max_attempts")) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 1;",
+      );
+    }
+    if (!workflowStepColumns.some((column) => column.name === "lease_owner")) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN lease_owner TEXT;",
+      );
+    }
+    if (
+      !workflowStepColumns.some((column) => column.name === "lease_expires_at")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN lease_expires_at TEXT;",
+      );
+    }
     this.#database.exec(`
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (6, datetime('now'));
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (7, datetime('now'));
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (8, datetime('now'));
     `);
   }
 
@@ -975,9 +1143,20 @@ function validateWorkflow(input: NewWorkflowGraph): void {
   }
   for (const step of input.steps) {
     const concurrencyKey = step.concurrencyKey ?? "default";
+    const maxAttempts = step.maxAttempts ?? 1;
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(concurrencyKey)) {
       throw new Error(
         `Workflow step '${step.key}' has an invalid concurrency key.`,
+      );
+    }
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) {
+      throw new Error(
+        `Workflow step '${step.key}' maxAttempts must be between 1 and 10.`,
+      );
+    }
+    if ((step.access ?? "write") === "write" && maxAttempts !== 1) {
+      throw new Error(
+        `Workflow write step '${step.key}' cannot be automatically retried.`,
       );
     }
     for (const dependency of step.dependsOn ?? []) {
@@ -1015,9 +1194,10 @@ function assertMatchingWorkflow(
     name: workflow.name,
     steps: workflow.steps.map((step) => ({
       key: step.key,
-      taskId: step.taskId,
+      taskId: step.initialTaskId,
       access: step.access,
       concurrencyKey: step.concurrencyKey,
+      maxAttempts: step.maxAttempts,
       dependsOn: step.dependsOn,
     })),
     metadata: workflow.metadata,
@@ -1029,6 +1209,7 @@ function assertMatchingWorkflow(
       taskId: step.taskId,
       access: step.access ?? "write",
       concurrencyKey: step.concurrencyKey ?? "default",
+      maxAttempts: step.maxAttempts ?? 1,
       dependsOn: step.dependsOn ?? [],
     })),
     metadata: input.metadata ?? {},

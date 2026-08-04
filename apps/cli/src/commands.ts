@@ -13,6 +13,11 @@ export type CliCommand =
       | { readonly kind: "tasks"; readonly limit: number }
       | { readonly kind: "show"; readonly taskId: string }
       | { readonly kind: "workflow"; readonly workflowId: string }
+      | {
+          readonly kind: "reconcile-workflow";
+          readonly workflowId: string;
+          readonly asOf?: string;
+        }
       | { readonly kind: "cancel"; readonly taskId: string }
       | { readonly kind: "inspect"; readonly taskId: string }
       | {
@@ -130,6 +135,21 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
       return {
         kind: "workflow",
         workflowId: requireSingle(values, "workflow requires one workflow ID."),
+        ...options,
+      };
+    case "reconcile-workflow":
+      if (values.length < 1 || values.length > 2) {
+        throw new Error(
+          "reconcile-workflow requires a workflow ID and optional ISO timestamp.",
+        );
+      }
+      if (values[1] !== undefined && !Number.isFinite(Date.parse(values[1]))) {
+        throw new Error("reconcile-workflow timestamp must be valid ISO time.");
+      }
+      return {
+        kind: "reconcile-workflow",
+        workflowId: values[0]!,
+        ...(values[1] === undefined ? {} : { asOf: values[1] }),
         ...options,
       };
     case "cancel":
@@ -314,6 +334,7 @@ Usage:
   conductor tasks [limit]               List recent durable tasks
   conductor show <task-id>              Show task, execution, and audit details
   conductor workflow <workflow-id>      Show durable workflow graph and steps
+  conductor reconcile-workflow <id>     Fail stale leased steps for recovery
   conductor cancel <task-id>            Cancel or request cancellation
   conductor workspaces                  List managed builder workspaces
   conductor inspect <task-id>           Inspect workspace status

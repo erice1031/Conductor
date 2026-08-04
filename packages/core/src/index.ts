@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   Agent,
   AuditStore,
@@ -465,6 +466,7 @@ export interface EngineeringWorkflowResult {
 export class EngineeringWorkflow {
   readonly #conductor: Conductor;
   readonly #workflows: WorkflowStore | undefined;
+  readonly #leaseOwner = `engineering:${process.pid}:${randomUUID()}`;
 
   constructor(conductor: Conductor, workflows?: WorkflowStore) {
     this.#conductor = conductor;
@@ -486,18 +488,12 @@ export class EngineeringWorkflow {
         effects: ["create_detached_worktree", "write_workspace_files"],
       },
     });
-    const reviewTask = await this.#conductor.createTask({
-      ...(idempotencyKey === undefined
-        ? {}
-        : { idempotencyKey: `${idempotencyKey}:review` }),
-      goal: `Review builder task ${builderTask.id}`,
-      capability: "code_review",
-      risk: "low",
-      metadata: {
-        sourceTaskId: builderTask.id,
-        effects: ["read_builder_worktree", "produce_review"],
-      },
-    });
+    let reviewTask = await this.#createReviewTask(
+      builderTask.id,
+      goal,
+      idempotencyKey,
+      1,
+    );
     const workflow =
       this.#workflows === undefined
         ? undefined
@@ -518,21 +514,69 @@ export class EngineeringWorkflow {
                 taskId: reviewTask.id,
                 access: "read",
                 concurrencyKey: `workspace:${builderTask.id}`,
+                maxAttempts: 3,
                 dependsOn: ["build"],
               },
             ],
             metadata: { goal },
           });
+    const durableReviewStep = workflow?.steps.find(
+      (step) => step.key === "review",
+    );
+    if (
+      durableReviewStep !== undefined &&
+      durableReviewStep.taskId !== reviewTask.id
+    ) {
+      reviewTask = await this.#createReviewTask(
+        builderTask.id,
+        goal,
+        idempotencyKey,
+        durableReviewStep.attempt,
+      );
+      if (reviewTask.id !== durableReviewStep.taskId) {
+        throw new Error(
+          "Workflow review task does not match its durable attempt.",
+        );
+      }
+    }
     const builderExecution = await this.#executeStep(
       workflow,
       "build",
       builderTask.id,
     );
-    const reviewExecution = await this.#executeStep(
-      workflow,
-      "review",
-      reviewTask.id,
-    );
+    let reviewExecution: TaskExecution | undefined;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        reviewExecution = await this.#executeStep(
+          workflow,
+          "review",
+          reviewTask.id,
+        );
+        break;
+      } catch (error) {
+        if (
+          attempt >= 3 ||
+          workflow === undefined ||
+          this.#workflows === undefined
+        ) {
+          throw error;
+        }
+        reviewTask = await this.#createReviewTask(
+          builderTask.id,
+          goal,
+          idempotencyKey,
+          attempt + 1,
+        );
+        await this.#workflows.retryReadOnlyWorkflowStep(
+          workflow.id,
+          "review",
+          reviewTask.id,
+        );
+      }
+    }
+    if (reviewExecution === undefined) {
+      throw new Error("Reviewer attempts ended without an execution.");
+    }
     const completedWorkflow =
       workflow === undefined || this.#workflows === undefined
         ? undefined
@@ -549,6 +593,27 @@ export class EngineeringWorkflow {
       reviewTask,
       reviewExecution,
     };
+  }
+
+  async #createReviewTask(
+    builderTaskId: string,
+    goal: string,
+    idempotencyKey: string | undefined,
+    attempt: number,
+  ): Promise<Task> {
+    return await this.#conductor.createTask({
+      ...(idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: `${idempotencyKey}:review:${attempt}` }),
+      goal: `Review builder task ${builderTaskId}`,
+      capability: "code_review",
+      risk: "low",
+      metadata: {
+        sourceTaskId: builderTaskId,
+        retryAttempt: attempt,
+        effects: ["read_builder_worktree", "produce_review"],
+      },
+    });
   }
 
   async #executeStep(
@@ -577,11 +642,11 @@ export class EngineeringWorkflow {
         `Workflow step ${workflow.id}/${stepKey} is not dependency-ready.`,
       );
     }
-    await this.#workflows.transitionWorkflowStep(
+    await this.#workflows.claimWorkflowStep(
       workflow.id,
       stepKey,
-      ["ready"],
-      "running",
+      this.#leaseOwner,
+      900_000,
     );
     try {
       const execution = await this.#conductor.execute(taskId);
@@ -608,6 +673,7 @@ export class WorkflowExecutor {
   readonly #conductor: Conductor;
   readonly #workflows: WorkflowStore;
   readonly #maxConcurrency: number;
+  readonly #leaseOwner = `executor:${process.pid}:${randomUUID()}`;
 
   constructor(
     conductor: Conductor,
@@ -669,11 +735,11 @@ export class WorkflowExecutor {
   }
 
   async #execute(workflowId: string, step: WorkflowGraph["steps"][number]) {
-    await this.#workflows.transitionWorkflowStep(
+    await this.#workflows.claimWorkflowStep(
       workflowId,
       step.key,
-      ["ready"],
-      "running",
+      this.#leaseOwner,
+      900_000,
     );
     try {
       const execution = await this.#conductor.execute(step.taskId);

@@ -136,7 +136,7 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     }
     return lines.join("\n");
   }
-  if (command.kind === "workflow") {
+  if (command.kind === "workflow" || command.kind === "reconcile-workflow") {
     const workflow = asRecord(result.output);
     const steps = Array.isArray(workflow.steps) ? workflow.steps : [];
     return [
@@ -148,7 +148,11 @@ export function renderHuman(command: CliCommand, value: unknown): string {
         const dependencies = Array.isArray(step.dependsOn)
           ? step.dependsOn.join(",")
           : "";
-        return `${stringValue(step.status)}  ${stringValue(step.key)}  ${stringValue(step.access)}/${stringValue(step.concurrencyKey)}  task=${stringValue(step.taskId)}  depends=${dependencies || "-"}`;
+        const lease =
+          typeof step.leaseOwner === "string"
+            ? `  lease=${step.leaseOwner}@${stringValue(step.leaseExpiresAt)}`
+            : "";
+        return `${stringValue(step.status)}  ${stringValue(step.key)}  ${stringValue(step.access)}/${stringValue(step.concurrencyKey)}  task=${stringValue(step.taskId)}  attempt=${numberValue(step.attempt)}/${numberValue(step.maxAttempts)}  depends=${dependencies || "-"}${lease}`;
       }),
     ].join("\n");
   }
