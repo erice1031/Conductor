@@ -109,6 +109,12 @@ the existing worktree, invokes Codex's dedicated uncommitted-review mode, and
 persists findings as an independent execution. It receives no write sandbox.
 This is role and session separation; provider diversity remains future work.
 
+Workspace inventory is derived from Git, which remains the source of truth for
+active worktrees. Review status comes from durable linked tasks. Accepting a
+workspace attaches its detached checkout to a validated new branch; discarding
+force-removes only the explicitly selected worktree. Both are high-risk,
+approval-gated lifecycle tasks.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, and deletion

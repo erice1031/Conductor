@@ -52,6 +52,78 @@ export class GitWorktreeWorkspaceProvider implements WorkspaceProvider {
     }
     return target;
   }
+
+  async list(): Promise<readonly WorkspaceSummary[]> {
+    const root = await realpath(this.#workspaceRoot);
+    const { stdout } = await executeFile(
+      "git",
+      ["worktree", "list", "--porcelain"],
+      { cwd: this.#repositoryRoot },
+    );
+    const paths = stdout
+      .split("\n")
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => line.slice("worktree ".length))
+      .filter((path) => {
+        const candidate = relative(root, resolve(path));
+        return candidate !== "" && !candidate.startsWith("..");
+      });
+    return await Promise.all(
+      paths.map(async (path) => ({
+        taskId: path.split("/").at(-1) ?? path,
+        ...(await this.inspectPath(path)),
+      })),
+    );
+  }
+
+  async inspect(taskId: string): Promise<WorkspaceInspection> {
+    return await this.inspectPath(await this.open(taskId));
+  }
+
+  async accept(taskId: string, branch: string): Promise<WorkspaceInspection> {
+    const target = await this.open(taskId);
+    await executeFile("git", ["check-ref-format", "--branch", branch], {
+      cwd: this.#repositoryRoot,
+    });
+    await executeFile("git", ["switch", "-c", branch], { cwd: target });
+    return await this.inspectPath(target);
+  }
+
+  async discard(taskId: string): Promise<{ readonly discarded: true }> {
+    const target = await this.open(taskId);
+    await executeFile("git", ["worktree", "remove", "--force", target], {
+      cwd: this.#repositoryRoot,
+    });
+    return { discarded: true };
+  }
+
+  private async inspectPath(path: string): Promise<WorkspaceInspection> {
+    const [{ stdout: status }, { stdout: diffStat }, { stdout: branch }] =
+      await Promise.all([
+        executeFile("git", ["status", "--short"], { cwd: path }),
+        executeFile("git", ["diff", "--stat"], { cwd: path }),
+        executeFile("git", ["branch", "--show-current"], { cwd: path }),
+      ]);
+    return {
+      path,
+      branch: branch.trim() || null,
+      dirty: status.trim().length > 0,
+      status: status.trim(),
+      diffStat: diffStat.trim(),
+    };
+  }
+}
+
+export interface WorkspaceInspection {
+  readonly path: string;
+  readonly branch: string | null;
+  readonly dirty: boolean;
+  readonly status: string;
+  readonly diffStat: string;
+}
+
+export interface WorkspaceSummary extends WorkspaceInspection {
+  readonly taskId: string;
 }
 
 function assertSafeTaskId(taskId: string): void {

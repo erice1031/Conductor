@@ -187,6 +187,20 @@ export class SqliteStore implements TaskStore, AuditStore, ExecutionStore {
         };
   }
 
+  async getLatestReview(
+    sourceTaskId: string,
+  ): Promise<{ readonly id: string; readonly status: string } | undefined> {
+    const row = this.#database
+      .prepare(
+        `SELECT id, status FROM tasks
+         WHERE capability = 'code_review'
+           AND json_extract(metadata, '$.sourceTaskId') = ?
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(sourceTaskId) as { id: string; status: string } | undefined;
+    return row;
+  }
+
   #migrate(): void {
     this.#database.exec(`
       CREATE TABLE IF NOT EXISTS schema_migrations (

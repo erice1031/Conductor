@@ -4,6 +4,7 @@ import {
   CodexCliPlanningAgent,
   GitWorktreeWorkspaceProvider,
   SqliteStore,
+  WorkspaceLifecycleAgent,
   loadConfiguration,
 } from "@conductor/adapters";
 import type { Agent } from "@conductor/contracts";
@@ -26,17 +27,41 @@ const configPath =
   process.env.CONDUCTOR_CONFIG_PATH ?? "./config/conductor.example.json";
 const configuration = await loadConfiguration(configPath);
 const localDemo = process.env.CONDUCTOR_LOCAL_DEMO === "1";
-const buildMode = process.argv[2] === "--build";
-const reviewMode = process.argv[2] === "--review";
+const command = process.argv[2];
+const buildMode = command === "--build";
+const reviewMode = command === "--review";
+const listMode = command === "--workspaces";
+const inspectMode = command === "--inspect";
+const acceptMode = command === "--accept";
+const discardMode = command === "--discard";
 const sourceTaskId = reviewMode ? process.argv[3] : undefined;
 if (reviewMode && sourceTaskId === undefined) {
   throw new Error("Usage: npm run dev -- --review <builder-task-id> [focus]");
+}
+const workspaceTaskId =
+  inspectMode || acceptMode || discardMode ? process.argv[3] : undefined;
+if (
+  (inspectMode || acceptMode || discardMode) &&
+  workspaceTaskId === undefined
+) {
+  throw new Error(`${command} requires a builder task ID.`);
+}
+const branch = acceptMode ? process.argv[4] : undefined;
+if (acceptMode && branch === undefined) {
+  throw new Error("--accept requires a builder task ID and branch name.");
 }
 const goalArguments = buildMode
   ? process.argv.slice(3)
   : reviewMode
     ? process.argv.slice(4)
-    : process.argv.slice(2);
+    : listMode
+      ? []
+      : inspectMode || discardMode
+        ? process.argv.slice(4)
+        : acceptMode
+          ? process.argv.slice(5)
+          : process.argv.slice(2);
+const store = new SqliteStore(configuration.databasePath);
 const worktrees = new GitWorktreeWorkspaceProvider(
   process.cwd(),
   configuration.workspaceRoot,
@@ -102,9 +127,12 @@ const reviewer = new CodexCliPlanningAgent({
   sandbox: "read-only",
   timeoutMs: configuration.codex.timeoutMs,
 });
-const store = new SqliteStore(configuration.databasePath);
+const workspaceManager = new WorkspaceLifecycleAgent(
+  worktrees,
+  async (taskId) => await store.getLatestReview(taskId),
+);
 const conductor = new Conductor({
-  agents: [planner, builder, reviewer],
+  agents: [planner, builder, reviewer, workspaceManager],
   approvals: new InteractiveApprovalProvider(),
   router: new DeterministicTaskRouter(configuration.routing.rules),
   tasks: store,
@@ -115,11 +143,32 @@ const conductor = new Conductor({
 const suppliedGoal = goalArguments.join(" ").trim();
 const goal = reviewMode
   ? `Review builder task ${String(sourceTaskId)}${suppliedGoal.length > 0 ? ` with focus: ${suppliedGoal}` : ""}`
-  : suppliedGoal || "Plan the Conductor MVP";
+  : listMode
+    ? "List managed builder workspaces"
+    : inspectMode
+      ? `Inspect builder workspace ${String(workspaceTaskId)}`
+      : acceptMode
+        ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
+        : discardMode
+          ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
+          : suppliedGoal || "Plan the Conductor MVP";
+const capability = buildMode
+  ? "coding"
+  : reviewMode
+    ? "code_review"
+    : listMode
+      ? "workspace_list"
+      : inspectMode
+        ? "workspace_inspect"
+        : acceptMode
+          ? "workspace_accept"
+          : discardMode
+            ? "workspace_discard"
+            : "planning";
 const task = await conductor.createTask({
   goal,
-  capability: buildMode ? "coding" : reviewMode ? "code_review" : "planning",
-  risk: buildMode ? "high" : "low",
+  capability,
+  risk: buildMode || acceptMode || discardMode ? "high" : "low",
   metadata: buildMode
     ? { effects: ["create_detached_worktree", "write_workspace_files"] }
     : reviewMode
@@ -127,7 +176,23 @@ const task = await conductor.createTask({
           sourceTaskId,
           effects: ["read_builder_worktree", "produce_review"],
         }
-      : {},
+      : inspectMode
+        ? { sourceTaskId: workspaceTaskId, effects: ["read_workspace_diff"] }
+        : acceptMode
+          ? {
+              sourceTaskId: workspaceTaskId,
+              branch,
+              effects: ["create_branch", "attach_worktree_to_branch"],
+            }
+          : discardMode
+            ? {
+                sourceTaskId: workspaceTaskId,
+                effects: [
+                  "force_remove_worktree",
+                  "delete_uncommitted_changes",
+                ],
+              }
+            : {},
 });
 const result = await conductor.execute(task.id);
 const audit = await store.list(task.id);

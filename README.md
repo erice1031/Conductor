@@ -75,6 +75,20 @@ The reviewer starts a separate ephemeral Codex review session using the
 uncommitted-change preset. It reads the worktree and persists its findings
 without modifying files.
 
+Manage builder workspaces:
+
+```bash
+npm run dev -- --workspaces
+npm run dev -- --inspect <builder-task-id>
+npm run dev -- --accept <builder-task-id> conductor/my-feature
+npm run dev -- --discard <builder-task-id>
+```
+
+Listing and inspection are read-only. Accepting creates and checks out the named
+branch inside the worktree while preserving uncommitted changes. Discarding
+force-removes the selected worktree and its uncommitted changes. Both mutations
+require interactive approval and are audited.
+
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable

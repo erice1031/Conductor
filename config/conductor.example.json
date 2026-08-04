@@ -24,6 +24,26 @@
         "capability": "code_review",
         "agentId": "reviewer-codex",
         "priority": 100
+      },
+      {
+        "capability": "workspace_list",
+        "agentId": "workspace-manager",
+        "priority": 100
+      },
+      {
+        "capability": "workspace_inspect",
+        "agentId": "workspace-manager",
+        "priority": 100
+      },
+      {
+        "capability": "workspace_accept",
+        "agentId": "workspace-manager",
+        "priority": 100
+      },
+      {
+        "capability": "workspace_discard",
+        "agentId": "workspace-manager",
+        "priority": 100
       }
     ]
   },

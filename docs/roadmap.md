@@ -33,6 +33,7 @@ and inspect a durable, attributable result after restart.
 - [x] Add isolated detached Git workspaces.
 - [x] Add an approval-gated Codex CLI builder role.
 - [x] Integrate a separate read-only reviewer session.
+- [x] Add audited list, inspect, accept-to-branch, and discard controls.
 - [ ] Add allowlisted shell and Git tools with effect declarations.
 - Produce artifacts and review evidence without automatic merge or deployment.
 - Record token use, latency, failures, and estimated cost.
