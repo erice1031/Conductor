@@ -159,13 +159,15 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       "No pull request was created or published.",
     ].join("\n");
   }
-  if (command.kind === "remember") {
+  if (command.kind === "remember" || command.kind === "decide") {
     const entry = asRecord(result.output);
     return [
       `Memory: ${stringValue(entry.id)}`,
       `SHA-256: ${stringValue(entry.contentSha256)}`,
-      `Source: ${command.source}`,
-      "Knowledge stored with provenance.",
+      `Source: ${command.kind === "remember" ? command.source : command.sourceUri}`,
+      command.kind === "decide"
+        ? "Approved decision stored with provenance."
+        : "Knowledge stored with provenance.",
     ].join("\n");
   }
   if (command.kind === "recall") {

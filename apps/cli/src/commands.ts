@@ -32,6 +32,11 @@ export type CliCommand =
           readonly content: string;
           readonly expiresAt?: string;
         }
+      | {
+          readonly kind: "decide";
+          readonly sourceUri: string;
+          readonly content: string;
+        }
       | { readonly kind: "recall"; readonly query: string }
       | {
           readonly kind: "redact-memory";
@@ -172,6 +177,16 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         ...(expiresAt === undefined ? {} : { expiresAt }),
         ...options,
       };
+    case "decide":
+      if (values.length < 2) {
+        throw new Error("decide requires a source URI and decision text.");
+      }
+      return {
+        kind: "decide",
+        sourceUri: values[0]!,
+        content: values.slice(1).join(" "),
+        ...options,
+      };
     case "recall":
       return {
         kind: "recall",
@@ -299,6 +314,7 @@ Usage:
   conductor propose-pr <id> <base> <title>
                                          Approve an exact draft PR proposal
   conductor remember <source> <content>  Store approved knowledge with provenance
+  conductor decide <source-uri> <text>   Store an approved project decision
   conductor recall <query>               Search shared memory
   conductor redact-memory <id> <reason>  Irreversibly redact stored content
   conductor delete-memory <id> <reason>  Permanently delete a memory

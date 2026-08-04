@@ -15,6 +15,7 @@ import type {
 
 export * from "./approval.js";
 export * from "./codex-cli.js";
+export * from "./decision-aware-agent.js";
 export * from "./config.js";
 export * from "./file-artifacts.js";
 export * from "./git-worktree.js";

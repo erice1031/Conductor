@@ -56,7 +56,7 @@ approval for a draft pull request.
       and executable lexical baseline.
 - Run live GBrain and PostgreSQL/pgvector adapters against the shared benchmark.
 - [x] Add retention, redaction, contradiction, and deletion workflows.
-- Store approved decisions and retrieve them during task planning.
+- [x] Store approved decisions and retrieve them during task planning.
 
 Exit criterion: multiple agents retrieve the same cited project decisions while
 transactional task state remains independent.

@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { MemoryEntry, MemoryProvider, Task } from "@conductor/contracts";
+import type {
+  MemoryEntry,
+  MemoryLifecycleProvider,
+  Task,
+} from "@conductor/contracts";
 import { MemoryAgent } from "../src/memory-agent.js";
 
 describe("MemoryAgent", () => {
   it("ingests staged content without storing it in task metadata", async () => {
     let remembered: MemoryEntry | undefined;
-    const memory: MemoryProvider = {
+    const memory: MemoryLifecycleProvider = {
       remember: async (input) => {
         remembered = {
           id: "memory-1",
+          kind: input.kind ?? "knowledge",
           content: input.content,
           contentSha256: "hash",
           provenance: input.provenance,
@@ -17,6 +22,15 @@ describe("MemoryAgent", () => {
         return remembered;
       },
       search: async () => [],
+      searchDecisions: async () => [],
+      redact: async () => {
+        throw new Error("not implemented");
+      },
+      delete: async () => {
+        throw new Error("not implemented");
+      },
+      pruneExpired: async () => [],
+      findContradictions: async () => [],
     };
     const agent = new MemoryAgent(
       memory,

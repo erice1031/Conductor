@@ -68,6 +68,11 @@
         "priority": 100
       },
       {
+        "capability": "memory_decide",
+        "agentId": "shared-memory",
+        "priority": 100
+      },
+      {
         "capability": "memory_recall",
         "agentId": "shared-memory",
         "priority": 100

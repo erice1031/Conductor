@@ -3,6 +3,7 @@ import {
   DraftPullRequestProposalAgent,
   InteractiveApprovalProvider,
   CodexCliPlanningAgent,
+  DecisionAwarePlanningAgent,
   FileArtifactStore,
   GitWorktreeWorkspaceProvider,
   MemoryAgent,
@@ -48,6 +49,7 @@ export async function runCommand(
   const discardMode = parsed.kind === "discard";
   const proposePrMode = parsed.kind === "propose-pr";
   const rememberMode = parsed.kind === "remember";
+  const decideMode = parsed.kind === "decide";
   const recallMode = parsed.kind === "recall";
   const redactMemoryMode = parsed.kind === "redact-memory";
   const deleteMemoryMode = parsed.kind === "delete-memory";
@@ -66,7 +68,7 @@ export async function runCommand(
     process.cwd(),
     configuration.workspaceRoot,
   );
-  const planner = localDemo
+  const basePlanner = localDemo
     ? localPlanner
     : new CodexCliPlanningAgent({
         command: configuration.codex.command,
@@ -77,6 +79,7 @@ export async function runCommand(
         sandbox: configuration.codex.sandbox,
         timeoutMs: configuration.codex.timeoutMs,
       });
+  const planner = new DecisionAwarePlanningAgent(basePlanner, memory);
   const builder = new CodexCliPlanningAgent({
     command: configuration.codex.command,
     cwd: process.cwd(),
@@ -139,9 +142,8 @@ export async function runCommand(
     async (taskId) => await store.getLatestReview(taskId),
   );
   const sharedMemory = new MemoryAgent(memory);
-  const memoryContentSha256 = rememberMode
-    ? sharedMemory.stage(parsed.content)
-    : undefined;
+  const memoryContentSha256 =
+    rememberMode || decideMode ? sharedMemory.stage(parsed.content) : undefined;
   const conductor = new Conductor({
     agents: [
       planner,
@@ -187,17 +189,19 @@ export async function runCommand(
                     ? `Approve draft pull request '${parsed.title}' from builder ${parsed.taskId} into ${parsed.baseBranch}`
                     : rememberMode
                       ? `Remember approved knowledge from ${parsed.source}`
-                      : recallMode
-                        ? `Recall shared memory for '${parsed.query}'`
-                        : redactMemoryMode
-                          ? `Redact memory ${parsed.entryId}: ${parsed.reason}`
-                          : deleteMemoryMode
-                            ? `Delete memory ${parsed.entryId}: ${parsed.reason}`
-                            : pruneMemoryMode
-                              ? `Prune memory expired by ${parsed.asOf ?? "now"}`
-                              : memoryConflictsMode
-                                ? "Find conflicting active memory values"
-                                : suppliedGoal || "Plan the Conductor MVP";
+                      : decideMode
+                        ? `Store approved decision from ${parsed.sourceUri}`
+                        : recallMode
+                          ? `Recall shared memory for '${parsed.query}'`
+                          : redactMemoryMode
+                            ? `Redact memory ${parsed.entryId}: ${parsed.reason}`
+                            : deleteMemoryMode
+                              ? `Delete memory ${parsed.entryId}: ${parsed.reason}`
+                              : pruneMemoryMode
+                                ? `Prune memory expired by ${parsed.asOf ?? "now"}`
+                                : memoryConflictsMode
+                                  ? "Find conflicting active memory values"
+                                  : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
@@ -220,17 +224,19 @@ export async function runCommand(
                       ? "draft_pr_proposal"
                       : rememberMode
                         ? "memory_remember"
-                        : recallMode
-                          ? "memory_recall"
-                          : redactMemoryMode
-                            ? "memory_redact"
-                            : deleteMemoryMode
-                              ? "memory_delete"
-                              : pruneMemoryMode
-                                ? "memory_prune"
-                                : memoryConflictsMode
-                                  ? "memory_contradictions"
-                                  : "planning";
+                        : decideMode
+                          ? "memory_decide"
+                          : recallMode
+                            ? "memory_recall"
+                            : redactMemoryMode
+                              ? "memory_redact"
+                              : deleteMemoryMode
+                                ? "memory_delete"
+                                : pruneMemoryMode
+                                  ? "memory_prune"
+                                  : memoryConflictsMode
+                                    ? "memory_contradictions"
+                                    : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (cancelMode) {
     const cancellation = await conductor.cancelTask(
@@ -302,7 +308,7 @@ export async function runCommand(
         deleteMemoryMode ||
         pruneMemoryMode
           ? "high"
-          : rememberMode
+          : rememberMode || decideMode
             ? "medium"
             : "low",
       metadata: buildMode
@@ -360,42 +366,49 @@ export async function runCommand(
                               : { expiresAt: parsed.expiresAt }),
                             effects: ["persist_shared_memory"],
                           }
-                        : recallMode
+                        : decideMode
                           ? {
-                              query: parsed.query,
-                              limit: 10,
-                              effects: ["read_shared_memory"],
+                              source: "operator-approved-decision",
+                              sourceUri: parsed.sourceUri,
+                              contentSha256: memoryContentSha256,
+                              effects: ["persist_approved_decision"],
                             }
-                          : redactMemoryMode
+                          : recallMode
                             ? {
-                                entryId: parsed.entryId,
-                                reason: parsed.reason,
-                                effects: [
-                                  "irreversibly_replace_memory_content",
-                                ],
+                                query: parsed.query,
+                                limit: 10,
+                                effects: ["read_shared_memory"],
                               }
-                            : deleteMemoryMode
+                            : redactMemoryMode
                               ? {
                                   entryId: parsed.entryId,
                                   reason: parsed.reason,
-                                  effects: ["permanently_delete_memory"],
+                                  effects: [
+                                    "irreversibly_replace_memory_content",
+                                  ],
                                 }
-                              : pruneMemoryMode
+                              : deleteMemoryMode
                                 ? {
-                                    ...(parsed.asOf === undefined
-                                      ? {}
-                                      : { asOf: parsed.asOf }),
-                                    effects: [
-                                      "permanently_delete_expired_memory",
-                                    ],
+                                    entryId: parsed.entryId,
+                                    reason: parsed.reason,
+                                    effects: ["permanently_delete_memory"],
                                   }
-                                : memoryConflictsMode
+                                : pruneMemoryMode
                                   ? {
+                                      ...(parsed.asOf === undefined
+                                        ? {}
+                                        : { asOf: parsed.asOf }),
                                       effects: [
-                                        "read_memory_contradiction_candidates",
+                                        "permanently_delete_expired_memory",
                                       ],
                                     }
-                                  : {},
+                                  : memoryConflictsMode
+                                    ? {
+                                        effects: [
+                                          "read_memory_contradiction_candidates",
+                                        ],
+                                      }
+                                    : {},
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };

@@ -211,6 +211,7 @@ export interface MemoryProvenance {
 
 export interface MemoryEntry {
   readonly id: string;
+  readonly kind: "knowledge" | "decision";
   readonly content: string;
   readonly contentSha256: string;
   readonly provenance: MemoryProvenance;
@@ -219,6 +220,7 @@ export interface MemoryEntry {
 }
 
 export interface NewMemoryEntry {
+  readonly kind?: "knowledge" | "decision";
   readonly content: string;
   readonly provenance: MemoryProvenance;
   readonly expiresAt?: string;
@@ -243,6 +245,10 @@ export interface MemoryContradictionCandidate {
 }
 
 export interface MemoryLifecycleProvider extends MemoryProvider {
+  searchDecisions(
+    query: string,
+    limit?: number,
+  ): Promise<readonly MemorySearchResult[]>;
   redact(id: string, reason: string): Promise<MemoryMutationReceipt>;
   delete(id: string, reason: string): Promise<MemoryMutationReceipt>;
   pruneExpired(asOf?: string): Promise<readonly MemoryMutationReceipt[]>;

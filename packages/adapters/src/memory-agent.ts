@@ -12,6 +12,7 @@ export class MemoryAgent implements Agent {
     name: "Provenance-first shared memory",
     capabilities: [
       "memory_remember",
+      "memory_decide",
       "memory_recall",
       "memory_redact",
       "memory_delete",
@@ -41,7 +42,10 @@ export class MemoryAgent implements Agent {
   }
 
   async execute(task: Task): Promise<unknown> {
-    if (task.capability === "memory_remember") {
+    if (
+      task.capability === "memory_remember" ||
+      task.capability === "memory_decide"
+    ) {
       const contentSha256 = readString(task, "contentSha256");
       const content = this.#staged.get(contentSha256);
       if (content === undefined) {
@@ -50,6 +54,7 @@ export class MemoryAgent implements Agent {
         );
       }
       const entry = await this.#memory.remember({
+        kind: task.capability === "memory_decide" ? "decision" : "knowledge",
         content,
         provenance: {
           source: readString(task, "source"),

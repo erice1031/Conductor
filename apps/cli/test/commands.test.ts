@@ -109,6 +109,21 @@ describe("parseCommand", () => {
       kind: "memory-conflicts",
       json: false,
     });
+    expect(
+      parseCommand([
+        "decide",
+        "docs/decisions/0018-memory-backend-evaluation.md",
+        "Use",
+        "PostgreSQL",
+        "with",
+        "pgvector",
+      ]),
+    ).toEqual({
+      kind: "decide",
+      sourceUri: "docs/decisions/0018-memory-backend-evaluation.md",
+      content: "Use PostgreSQL with pgvector",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -152,6 +167,9 @@ describe("parseCommand", () => {
     expect(() =>
       parseCommand(["recall", "query", "--expires-at", "2026-08-05"]),
     ).toThrow("only valid with remember");
+    expect(() => parseCommand(["decide", "source-only"])).toThrow(
+      "decide requires a source URI and decision text",
+    );
   });
 
   it("parses durable task history commands", () => {
@@ -303,6 +321,28 @@ describe("renderHuman", () => {
         },
       ),
     ).toContain("conductor://decision/1  2 differing entries");
+  });
+
+  it("renders approved decision storage distinctly", () => {
+    expect(
+      renderHuman(
+        {
+          kind: "decide",
+          sourceUri: "docs/decisions/0018.md",
+          content: "Use PostgreSQL",
+          json: false,
+        },
+        {
+          result: {
+            output: {
+              id: "memory-1",
+              contentSha256: "abc123",
+              kind: "decision",
+            },
+          },
+        },
+      ),
+    ).toContain("Approved decision stored with provenance.");
   });
 
   it("renders an empty workspace inventory concisely", () => {

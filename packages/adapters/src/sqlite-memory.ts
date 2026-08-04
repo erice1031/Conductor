@@ -13,6 +13,7 @@ import type {
 
 interface MemoryRow {
   id: string;
+  kind: "knowledge" | "decision";
   content: string;
   content_sha256: string;
   provenance: string;
@@ -43,6 +44,7 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
     `);
     this.#addColumn("expires_at", "TEXT");
     this.#addColumn("redacted_at", "TEXT");
+    this.#addColumn("kind", "TEXT NOT NULL DEFAULT 'knowledge'");
   }
 
   close(): void {
@@ -66,6 +68,7 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
     }
     const entry: MemoryEntry = {
       id: randomUUID(),
+      kind: input.kind ?? "knowledge",
       content,
       contentSha256: createHash("sha256").update(content).digest("hex"),
       provenance: input.provenance,
@@ -75,11 +78,12 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
     this.#database
       .prepare(
         `INSERT INTO memories
-          (id, content, content_sha256, provenance, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+          (id, kind, content, content_sha256, provenance, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         entry.id,
+        entry.kind,
         entry.content,
         entry.contentSha256,
         JSON.stringify(entry.provenance),
@@ -93,6 +97,21 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
     query: string,
     limit = 10,
   ): Promise<readonly MemorySearchResult[]> {
+    return this.#search(query, limit);
+  }
+
+  async searchDecisions(
+    query: string,
+    limit = 5,
+  ): Promise<readonly MemorySearchResult[]> {
+    return this.#search(query, limit, "decision");
+  }
+
+  #search(
+    query: string,
+    limit: number,
+    kind?: MemoryEntry["kind"],
+  ): readonly MemorySearchResult[] {
     const terms = query
       .toLowerCase()
       .split(/\s+/)
@@ -107,9 +126,14 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
         `SELECT * FROM memories
          WHERE redacted_at IS NULL
            AND (expires_at IS NULL OR expires_at > ?)
+           AND (? IS NULL OR kind = ?)
          ORDER BY created_at DESC`,
       )
-      .all(this.#now().toISOString()) as unknown as MemoryRow[];
+      .all(
+        this.#now().toISOString(),
+        kind ?? null,
+        kind ?? null,
+      ) as unknown as MemoryRow[];
     return rows
       .map((row) => {
         const entry = toEntry(row);
@@ -239,6 +263,7 @@ export class SqliteMemoryStore implements MemoryLifecycleProvider {
 function toEntry(row: MemoryRow): MemoryEntry {
   return {
     id: row.id,
+    kind: row.kind,
     content: row.content,
     contentSha256: row.content_sha256,
     provenance: JSON.parse(row.provenance) as MemoryEntry["provenance"],

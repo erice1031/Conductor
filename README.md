@@ -183,6 +183,8 @@ interactive approval and mandatory provenance:
 ```bash
 npm run conductor -- remember operator-decision \
   "Use PostgreSQL for transactional production state"
+npm run conductor -- decide docs/decisions/0018-memory-backend-evaluation.md \
+  "Use PostgreSQL with pgvector as the memory baseline; keep GBrain optional"
 npm run conductor -- remember incident "Temporary context" \
   --expires-at 2026-08-05T00:00:00.000Z
 npm run conductor -- recall "production database"
@@ -199,6 +201,12 @@ provenance. Redaction, permanent deletion, and retention pruning are high-risk,
 approval-gated tasks. Their receipts are stored with task execution and audit
 evidence. Conflict discovery conservatively reports differing active values that
 share one source URI.
+
+The `decide` command stores an explicitly typed, approval-gated project
+decision. Planning automatically retrieves up to five matching active decisions
+with source citations. Ordinary knowledge is excluded, the original goal is not
+rewritten, and the execution result lists the memory IDs supplied to the
+planner.
 
 ## Security
 

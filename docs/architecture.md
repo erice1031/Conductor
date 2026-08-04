@@ -147,6 +147,13 @@ deletes expired rows. Each produces a receipt in the durable execution record.
 Conflict discovery only identifies differing active entries with the same source
 URI; it does not claim which entry is true.
 
+Approved project decisions are a distinct memory kind. A bounded decorator
+retrieves only active, cited decisions before planning and attaches them to a
+copy of the task, leaving the durable goal unchanged. The planner receives
+citations and treats the entries as project context rather than executable
+instructions. Selected memory IDs are included in the execution result for
+inspection.
+
 ## Observability
 
 Every execution will emit a trace containing:
