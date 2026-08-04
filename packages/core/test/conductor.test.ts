@@ -169,6 +169,85 @@ describe("Conductor", () => {
       }),
     ).rejects.toThrow("already bound to a different task");
   });
+
+  it("cancels pending work immediately and keeps cancellation idempotent", async () => {
+    const tasks = new InMemoryTaskStore();
+    const conductor = new Conductor({
+      agents: [agent],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([]),
+      tasks,
+    });
+    const task = await conductor.createTask({
+      goal: "Do not start",
+      capability: "planning",
+    });
+
+    expect((await conductor.cancelTask(task.id, "operator")).status).toBe(
+      "cancelled",
+    );
+    expect((await conductor.cancelTask(task.id, "operator")).status).toBe(
+      "cancelled",
+    );
+    await expect(conductor.execute(task.id)).rejects.toThrow(
+      "cannot execute from status 'cancelled'",
+    );
+  });
+
+  it("durably requests cancellation while an agent is running", async () => {
+    let finish: (() => void) | undefined;
+    const stopped = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const execute = vi.fn(async () => {
+      await stopped;
+      return { effects: ["possible"] };
+    });
+    const tasks = new InMemoryTaskStore();
+    const conductor = new Conductor({
+      agents: [{ ...agent, execute }],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks,
+    });
+    const task = await conductor.createTask({
+      goal: "Long task",
+      capability: "planning",
+    });
+    const execution = conductor.execute(task.id);
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+
+    expect((await conductor.cancelTask(task.id, "operator")).status).toBe(
+      "cancellation_requested",
+    );
+    finish?.();
+
+    await expect(execution).rejects.toThrow("effects may have occurred");
+    expect((await tasks.get(task.id))?.status).toBe("cancelled");
+  });
+
+  it("does not cancel completed work", async () => {
+    const tasks = new InMemoryTaskStore();
+    const conductor = new Conductor({
+      agents: [agent],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks,
+    });
+    const task = await conductor.createTask({
+      goal: "Finish",
+      capability: "planning",
+    });
+    await conductor.execute(task.id);
+
+    await expect(conductor.cancelTask(task.id, "operator")).rejects.toThrow(
+      "terminal status 'succeeded'",
+    );
+  });
 });
 
 describe("EngineeringWorkflow", () => {

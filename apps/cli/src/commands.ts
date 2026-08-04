@@ -12,6 +12,7 @@ export type CliCommand =
       | { readonly kind: "workspaces" }
       | { readonly kind: "tasks"; readonly limit: number }
       | { readonly kind: "show"; readonly taskId: string }
+      | { readonly kind: "cancel"; readonly taskId: string }
       | { readonly kind: "inspect"; readonly taskId: string }
       | {
           readonly kind: "accept";
@@ -32,6 +33,7 @@ const legacy: Readonly<Record<string, string>> = {
   "--inspect": "inspect",
   "--accept": "accept",
   "--discard": "discard",
+  "--cancel": "cancel",
 };
 
 export function parseCommand(arguments_: readonly string[]): CliCommand {
@@ -88,6 +90,12 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
       return {
         kind: "show",
         taskId: requireSingle(values, "show requires one task ID."),
+        ...options,
+      };
+    case "cancel":
+      return {
+        kind: "cancel",
+        taskId: requireSingle(values, "cancel requires one task ID."),
         ...options,
       };
     case "inspect":
@@ -184,6 +192,7 @@ Usage:
   conductor review <task-id>            Review uncommitted builder changes
   conductor tasks [limit]               List recent durable tasks
   conductor show <task-id>              Show task, execution, and audit details
+  conductor cancel <task-id>            Cancel or request cancellation
   conductor workspaces                  List managed builder workspaces
   conductor inspect <task-id>           Inspect workspace status
   conductor accept <task-id> <branch>   Attach accepted work to a new branch

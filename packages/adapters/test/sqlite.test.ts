@@ -43,6 +43,12 @@ describe("SqliteStore", () => {
     ]);
     expect(concurrent.filter((result) => result.created)).toHaveLength(1);
     expect(new Set(concurrent.map((result) => result.task.id))).toHaveLength(1);
+    expect(
+      (await store.transitionStatus(task.id, ["pending"], "cancelled"))?.status,
+    ).toBe("cancelled");
+    expect(
+      await store.transitionStatus(task.id, ["pending"], "running"),
+    ).toBeUndefined();
     await store.append({
       taskId: task.id,
       type: "task.created",

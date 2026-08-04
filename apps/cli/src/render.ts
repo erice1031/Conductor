@@ -18,6 +18,13 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       `Inspect: conductor inspect ${id}`,
     ].join("\n");
   }
+  if (command.kind === "cancel") {
+    const cancellation = asRecord(root.cancellation);
+    const status = stringValue(cancellation.status);
+    return status === "cancelled"
+      ? `Task ${command.taskId} is cancelled.`
+      : `Cancellation requested for task ${command.taskId}. The running agent has not been forcibly terminated.`;
+  }
   const result = asRecord(root.result);
   if (command.kind === "workspaces") {
     const items = Array.isArray(result.output) ? result.output : [];

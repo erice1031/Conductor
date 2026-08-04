@@ -24,7 +24,7 @@ Exit criterion: the local demonstration passes the full validation suite.
 - [x] Implement a subscription-authenticated Codex CLI planning adapter.
 - [x] Add interactive approvals bound to exact actions.
 - [x] Add provider timeouts and bounded retries.
-- [ ] Add operator cancellation.
+- [x] Add durable operator cancellation requests and atomic state transitions.
 - [x] Add durable idempotency keys and successful-execution replay.
 - [ ] Add OpenTelemetry-compatible tracing.
 

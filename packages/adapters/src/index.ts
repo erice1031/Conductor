@@ -74,6 +74,23 @@ export class InMemoryTaskStore implements TaskStore {
     this.#tasks.set(id, updated);
     return updated;
   }
+
+  async transitionStatus(
+    id: string,
+    from: readonly TaskStatus[],
+    to: TaskStatus,
+  ): Promise<Task | undefined> {
+    const task = this.#tasks.get(id);
+    if (task === undefined) throw new Error(`Task not found: ${id}`);
+    if (!from.includes(task.status)) return undefined;
+    const updated = {
+      ...task,
+      status: to,
+      updatedAt: this.#now().toISOString(),
+    };
+    this.#tasks.set(id, updated);
+    return updated;
+  }
 }
 
 function assertMatchingTask(task: Task, input: NewTask): void {

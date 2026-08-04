@@ -7,6 +7,7 @@ export type TaskStatus =
   | "planning"
   | "awaiting_approval"
   | "running"
+  | "cancellation_requested"
   | "succeeded"
   | "failed"
   | "cancelled";
@@ -108,6 +109,11 @@ export interface TaskStore {
   create(input: NewTask): Promise<TaskCreation>;
   get(id: TaskId): Promise<Task | undefined>;
   updateStatus(id: TaskId, status: TaskStatus): Promise<Task>;
+  transitionStatus(
+    id: TaskId,
+    from: readonly TaskStatus[],
+    to: TaskStatus,
+  ): Promise<Task | undefined>;
 }
 
 export interface ExecutionStore {

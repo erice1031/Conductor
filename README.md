@@ -106,6 +106,17 @@ npm run conductor -- show <task-id>
 `show` returns the task, its saved execution when present, and ordered audit
 events. Both commands are read-only.
 
+```bash
+npm run conductor -- cancel <task-id>
+```
+
+`cancel` immediately cancels pending work. Planning, approval, or running work
+moves to `cancellation_requested`; Conductor prevents later lifecycle
+transitions and reconciles the task as cancelled when the active agent returns.
+This milestone does not forcibly terminate the Codex process, so effects may
+already have occurred and are reported as such in the audit trail. Succeeded and
+failed tasks are immutable.
+
 Run the complete build-review workflow from an interactive terminal:
 
 ```bash

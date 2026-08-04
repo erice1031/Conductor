@@ -76,7 +76,7 @@ export class Conductor {
       );
     }
     await this.#record(task.id, "task.execution_requested");
-    await this.#tasks.updateStatus(task.id, "planning");
+    await this.#requireTransition(task.id, ["pending"], "planning");
 
     const route = await this.#router.route(
       task,
@@ -93,7 +93,9 @@ export class Conductor {
     }
 
     await this.#authorize(task, route);
-    await this.#tasks.updateStatus(task.id, "running");
+    const expectedStatus =
+      task.risk === "low" ? "planning" : "awaiting_approval";
+    await this.#requireTransition(task.id, [expectedStatus], "running");
     const startedAt = this.#now().toISOString();
 
     try {
@@ -107,13 +109,44 @@ export class Conductor {
         completedAt,
       };
       await this.#executions?.save(execution);
-      await this.#tasks.updateStatus(task.id, "succeeded");
+      const cancellation = await this.#tasks.transitionStatus(
+        task.id,
+        ["cancellation_requested"],
+        "cancelled",
+      );
+      if (cancellation !== undefined) {
+        await this.#record(task.id, "task.cancelled", {
+          completedAfterRequest: true,
+          effectsMayHaveOccurred: true,
+        });
+        throw new Error(
+          `Task ${task.id} was cancelled after the agent stopped; effects may have occurred.`,
+        );
+      }
+      await this.#requireTransition(task.id, ["running"], "succeeded");
       await this.#record(task.id, "task.succeeded", {
         agentId: agent.descriptor.id,
       });
       return execution;
     } catch (error) {
-      await this.#tasks.updateStatus(task.id, "failed");
+      const current = await this.#requireTask(task.id);
+      if (current.status === "cancelled") throw error;
+      if (current.status === "cancellation_requested") {
+        await this.#requireTransition(
+          task.id,
+          ["cancellation_requested"],
+          "cancelled",
+        );
+        await this.#record(task.id, "task.cancelled", {
+          completedAfterRequest: true,
+          effectsMayHaveOccurred: true,
+        });
+        throw new Error(
+          `Task ${task.id} was cancelled after the agent stopped; effects may have occurred.`,
+          { cause: error },
+        );
+      }
+      await this.#requireTransition(task.id, ["running"], "failed");
       await this.#record(task.id, "task.failed", {
         error: error instanceof Error ? error.message : "Unknown error",
       });
@@ -121,12 +154,46 @@ export class Conductor {
     }
   }
 
+  async cancelTask(taskId: string, requestedBy: string): Promise<Task> {
+    if (requestedBy.trim().length === 0) {
+      throw new Error("Cancellation requester is required.");
+    }
+    const task = await this.#requireTask(taskId);
+    if (
+      task.status === "cancelled" ||
+      task.status === "cancellation_requested"
+    ) {
+      return task;
+    }
+    if (task.status === "succeeded" || task.status === "failed") {
+      throw new Error(
+        `Task ${task.id} cannot be cancelled from terminal status '${task.status}'.`,
+      );
+    }
+    const immediate = task.status === "pending";
+    const nextStatus = immediate ? "cancelled" : "cancellation_requested";
+    const updated = await this.#tasks.transitionStatus(
+      task.id,
+      [task.status],
+      nextStatus,
+    );
+    if (updated === undefined) {
+      return await this.cancelTask(taskId, requestedBy);
+    }
+    await this.#record(
+      task.id,
+      immediate ? "task.cancelled" : "task.cancellation_requested",
+      { requestedBy },
+    );
+    return updated;
+  }
+
   async #authorize(task: Task, route: RoutingDecision): Promise<void> {
     if (task.risk === "low") {
       return;
     }
 
-    await this.#tasks.updateStatus(task.id, "awaiting_approval");
+    await this.#requireTransition(task.id, ["planning"], "awaiting_approval");
     const effects = Array.isArray(task.metadata.effects)
       ? task.metadata.effects.filter(
           (effect): effect is string => typeof effect === "string",
@@ -146,7 +213,11 @@ export class Conductor {
     });
 
     if (!decision.approved) {
-      await this.#tasks.updateStatus(task.id, "cancelled");
+      await this.#requireTransition(
+        task.id,
+        ["awaiting_approval"],
+        "cancelled",
+      );
       throw new Error(`Task ${task.id} was not approved.`);
     }
   }
@@ -181,6 +252,25 @@ export class Conductor {
     attributes: Readonly<Record<string, unknown>> = {},
   ): Promise<void> {
     await this.#audit?.append({ taskId, type, attributes });
+  }
+
+  async #requireTransition(
+    taskId: string,
+    from: readonly Task["status"][],
+    to: Task["status"],
+  ): Promise<Task> {
+    const updated = await this.#tasks.transitionStatus(taskId, from, to);
+    if (updated !== undefined) return updated;
+    const current = await this.#requireTask(taskId);
+    if (
+      current.status === "cancelled" ||
+      current.status === "cancellation_requested"
+    ) {
+      throw new Error(`Task ${taskId} was cancelled.`);
+    }
+    throw new Error(
+      `Task ${taskId} cannot transition from '${current.status}' to '${to}'.`,
+    );
   }
 }
 

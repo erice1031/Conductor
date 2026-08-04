@@ -38,6 +38,7 @@ export async function runCommand(
   const listMode = parsed.kind === "workspaces";
   const tasksMode = parsed.kind === "tasks";
   const showMode = parsed.kind === "show";
+  const cancelMode = parsed.kind === "cancel";
   const inspectMode = parsed.kind === "inspect";
   const acceptMode = parsed.kind === "accept";
   const discardMode = parsed.kind === "discard";
@@ -45,6 +46,7 @@ export async function runCommand(
   const workspaceTaskId =
     inspectMode || acceptMode || discardMode ? parsed.taskId : undefined;
   const queryTaskId = showMode ? parsed.taskId : undefined;
+  const cancellationTaskId = cancelMode ? parsed.taskId : undefined;
   const branch = acceptMode ? parsed.branch : undefined;
   const store = new SqliteStore(configuration.databasePath);
   const worktrees = new GitWorktreeWorkspaceProvider(
@@ -140,13 +142,15 @@ export async function runCommand(
         ? `List the ${parsed.limit} most recent tasks`
         : showMode
           ? `Show durable details for task ${String(queryTaskId)}`
-          : inspectMode
-            ? `Inspect builder workspace ${String(workspaceTaskId)}`
-            : acceptMode
-              ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
-              : discardMode
-                ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
-                : suppliedGoal || "Plan the Conductor MVP";
+          : cancelMode
+            ? `Cancel task ${String(cancellationTaskId)}`
+            : inspectMode
+              ? `Inspect builder workspace ${String(workspaceTaskId)}`
+              : acceptMode
+                ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
+                : discardMode
+                  ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
+                  : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
@@ -157,15 +161,26 @@ export async function runCommand(
           ? "task_list"
           : showMode
             ? "task_show"
-            : inspectMode
-              ? "workspace_inspect"
-              : acceptMode
-                ? "workspace_accept"
-                : discardMode
-                  ? "workspace_discard"
-                  : "planning";
+            : cancelMode
+              ? "task_cancel"
+              : inspectMode
+                ? "workspace_inspect"
+                : acceptMode
+                  ? "workspace_accept"
+                  : discardMode
+                    ? "workspace_discard"
+                    : "planning";
   let response: Readonly<Record<string, unknown>>;
-  if (workflowMode) {
+  if (cancelMode) {
+    const cancellation = await conductor.cancelTask(
+      parsed.taskId,
+      "operator:cli",
+    );
+    response = {
+      cancellation,
+      audit: await store.list(parsed.taskId),
+    };
+  } else if (workflowMode) {
     const workflow = await new EngineeringWorkflow(conductor).run(
       suppliedGoal,
       parsed.idempotencyKey,

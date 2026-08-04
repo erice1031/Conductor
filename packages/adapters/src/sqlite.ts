@@ -129,6 +129,25 @@ export class SqliteStore
     return task;
   }
 
+  async transitionStatus(
+    id: string,
+    from: readonly TaskStatus[],
+    to: TaskStatus,
+  ): Promise<Task | undefined> {
+    if (from.length === 0) throw new Error("A source status is required.");
+    const placeholders = from.map(() => "?").join(", ");
+    const result = this.#database
+      .prepare(
+        `UPDATE tasks SET status = ?, updated_at = ?
+         WHERE id = ? AND status IN (${placeholders})`,
+      )
+      .run(to, this.#now().toISOString(), id, ...from);
+    if (result.changes === 1) return await this.get(id);
+    if ((await this.get(id)) === undefined)
+      throw new Error(`Task not found: ${id}`);
+    return undefined;
+  }
+
   async append(
     input: Omit<AuditEvent, "id" | "occurredAt"> &
       Partial<Pick<AuditEvent, "id" | "occurredAt">>,

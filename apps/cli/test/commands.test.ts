@@ -28,6 +28,11 @@ describe("parseCommand", () => {
       idempotencyKey: "job:2026-08-04/1",
       json: false,
     });
+    expect(parseCommand(["cancel", "task-1"])).toEqual({
+      kind: "cancel",
+      taskId: "task-1",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -49,6 +54,9 @@ describe("parseCommand", () => {
     expect(() =>
       parseCommand(["plan", "Task", "--idempotency-key", "bad key"]),
     ).toThrow("--idempotency-key requires");
+    expect(() => parseCommand(["cancel"])).toThrow(
+      "cancel requires one task ID",
+    );
   });
 
   it("parses durable task history commands", () => {
@@ -81,6 +89,21 @@ describe("renderHuman", () => {
         { result: { output: [] } },
       ),
     ).toBe("No active builder workspaces.");
+  });
+
+  it("renders immediate and requested cancellation accurately", () => {
+    expect(
+      renderHuman(
+        { kind: "cancel", taskId: "task-1", json: false },
+        { cancellation: { status: "cancelled" } },
+      ),
+    ).toBe("Task task-1 is cancelled.");
+    expect(
+      renderHuman(
+        { kind: "cancel", taskId: "task-2", json: false },
+        { cancellation: { status: "cancellation_requested" } },
+      ),
+    ).toContain("has not been forcibly terminated");
   });
 
   it("renders model output without the JSON envelope", () => {

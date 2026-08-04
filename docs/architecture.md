@@ -176,6 +176,12 @@ transactional index. Matching retries reuse the original task and its saved
 successful execution. Rebinding a key to different inputs fails, as does
 implicit execution from an in-progress, failed, or cancelled state.
 
+Lifecycle writes use compare-and-set status transitions. Cancellation is
+immediate before execution and durable-but-cooperative after planning starts. An
+active agent is not represented as stopped until it returns; if work completed
+after the request, the audit explicitly records that effects may have occurred.
+Terminal succeeded and failed states cannot be cancelled.
+
 ## Deployment
 
 The first supported topology is a single trusted Mac host with isolated local
