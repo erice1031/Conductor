@@ -157,6 +157,12 @@ latency, provider/model identity, normalized token usage when supplied, and
 failure messages. Cost estimation has an explicit status and reason; absent
 pricing is represented as unavailable rather than zero.
 
+Successful engineering workflows produce a deterministic JSON evidence bundle
+behind the artifact-store port. The local adapter writes private files and
+returns a SHA-256 digest, media type, size, and URI. Bundles contain workspace
+state, builder and reviewer evidence, telemetry, and the unresolved operator
+decision; artifact generation grants no publication authority.
+
 Operators can query recent tasks and retrieve a task with its execution and
 ordered audit trail through a provider-independent read contract. This view is
 read-only and uses transactional task state rather than memory or log files.

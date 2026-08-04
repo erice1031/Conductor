@@ -109,6 +109,20 @@ export interface ExecutionMetricsStore {
   getMetrics(taskId: TaskId): Promise<ExecutionMetrics | undefined>;
 }
 
+export interface ArtifactRecord {
+  readonly id: string;
+  readonly mediaType: string;
+  readonly uri: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly createdAt: string;
+}
+
+export interface ArtifactStore {
+  putJson(id: string, value: unknown): Promise<ArtifactRecord>;
+  get(id: string): Promise<ArtifactRecord | undefined>;
+}
+
 export interface AuditEvent {
   readonly id: string;
   readonly taskId: TaskId;

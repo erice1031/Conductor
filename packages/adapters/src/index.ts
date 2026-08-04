@@ -16,6 +16,7 @@ import type {
 export * from "./approval.js";
 export * from "./codex-cli.js";
 export * from "./config.js";
+export * from "./file-artifacts.js";
 export * from "./git-worktree.js";
 export * from "./sqlite.js";
 export * from "./task-query-agent.js";

@@ -6,6 +6,7 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     const workflow = asRecord(root.workflow);
     const builderTask = asRecord(workflow.builderTask);
     const review = asRecord(workflow.reviewExecution);
+    const evidence = asRecord(root.evidence);
     const id = stringValue(builderTask.id);
     return [
       "Build and review complete.",
@@ -15,6 +16,8 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       outputText(review.output),
       "",
       "No branch or deletion action was taken.",
+      `Evidence: ${stringValue(evidence.uri)}`,
+      `SHA-256: ${stringValue(evidence.sha256)}`,
       `Inspect: conductor inspect ${id}`,
     ].join("\n");
   }

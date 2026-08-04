@@ -2,6 +2,7 @@
   "version": 1,
   "databasePath": "./brain/conductor.sqlite",
   "workspaceRoot": "./workspaces",
+  "artifactRoot": "./brain/artifacts",
   "codex": {
     "command": "codex",
     "sandbox": "read-only",

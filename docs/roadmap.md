@@ -41,7 +41,8 @@ and inspect a durable, attributable result after restart.
 - [x] Add typed CLI subcommands, human output, JSON mode, and concise errors.
 - [x] Add tested project rules that forbid builder escalation into shared Git,
       deployment, remote access, and publication.
-- Produce artifacts and review evidence without automatic merge or deployment.
+- [x] Produce durable artifacts and review evidence without automatic merge or
+      deployment.
 - [x] Record token use, latency, failures, and explicit cost-estimation status.
 
 Exit criterion: Conductor can prepare a reviewed local change and request

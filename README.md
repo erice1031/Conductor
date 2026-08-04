@@ -128,6 +128,11 @@ npm run conductor -- run "Implement the requested coding change"
 It obtains build approval, runs the builder in a new worktree, then starts a
 separate read-only review. It prints the workspace ID and explicit inspect,
 accept, or discard commands without choosing a lifecycle action automatically.
+After both agents succeed, Conductor writes a private JSON review-evidence
+artifact under `brain/artifacts/` and prints its path and SHA-256 digest. The
+bundle includes the workspace status, builder and reviewer records, audit
+events, traces, metrics, and pending operator decision. It never commits,
+merges, pushes, or deploys the workspace.
 
 Add `--json` to any operational command for the complete machine-readable task,
 execution, and audit envelope. The previous `--workflow`, `--build`, and related

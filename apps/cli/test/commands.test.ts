@@ -82,6 +82,25 @@ describe("parseCommand", () => {
 });
 
 describe("renderHuman", () => {
+  it("renders workflow evidence without implying publication", () => {
+    const rendered = renderHuman(
+      { kind: "run", goal: "Build it", json: false },
+      {
+        workflow: {
+          builderTask: { id: "builder-1" },
+          reviewExecution: { output: "No findings." },
+        },
+        evidence: {
+          uri: "/tmp/artifacts/builder-1.review-evidence.json",
+          sha256: "abc123",
+        },
+      },
+    );
+    expect(rendered).toContain("Evidence: /tmp/artifacts");
+    expect(rendered).toContain("SHA-256: abc123");
+    expect(rendered).toContain("No branch or deletion action was taken.");
+  });
+
   it("renders an empty workspace inventory concisely", () => {
     expect(
       renderHuman(

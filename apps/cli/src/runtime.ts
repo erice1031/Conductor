@@ -2,6 +2,7 @@ import {
   DeterministicTaskRouter,
   InteractiveApprovalProvider,
   CodexCliPlanningAgent,
+  FileArtifactStore,
   GitWorktreeWorkspaceProvider,
   SqliteStore,
   TaskQueryAgent,
@@ -49,6 +50,7 @@ export async function runCommand(
   const cancellationTaskId = cancelMode ? parsed.taskId : undefined;
   const branch = acceptMode ? parsed.branch : undefined;
   const store = new SqliteStore(configuration.databasePath);
+  const artifacts = new FileArtifactStore(configuration.artifactRoot);
   const worktrees = new GitWorktreeWorkspaceProvider(
     process.cwd(),
     configuration.workspaceRoot,
@@ -187,8 +189,34 @@ export async function runCommand(
       suppliedGoal,
       parsed.idempotencyKey,
     );
+    const [builderDetails, reviewDetails, workspace] = await Promise.all([
+      store.getTaskDetails(workflow.builderTask.id),
+      store.getTaskDetails(workflow.reviewTask.id),
+      worktrees.inspect(workflow.builderTask.id),
+    ]);
+    if (builderDetails === undefined || reviewDetails === undefined) {
+      throw new Error("Workflow evidence is missing durable task details.");
+    }
+    const evidence = await artifacts.putJson(
+      `${workflow.builderTask.id}.review-evidence`,
+      {
+        schemaVersion: 1,
+        kind: "conductor.engineering-review-evidence",
+        generatedAt: workflow.reviewExecution.completedAt,
+        workflow: {
+          builderTaskId: workflow.builderTask.id,
+          reviewTaskId: workflow.reviewTask.id,
+        },
+        workspace,
+        builder: builderDetails,
+        review: reviewDetails,
+        operatorDecision: "awaiting_operator",
+        prohibitedAutomaticActions: ["commit", "merge", "push", "deploy"],
+      },
+    );
     response = {
       workflow,
+      evidence,
       builderAudit: await store.list(workflow.builderTask.id),
       reviewAudit: await store.list(workflow.reviewTask.id),
       decision: {
