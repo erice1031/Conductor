@@ -21,9 +21,10 @@ Conductor is pre-release software and must not yet control production systems.
 ## Mission Control boundary
 
 Mission Control currently refuses non-loopback bind addresses and supports only
-read operations. Do not weaken that restriction to expose its bearer token over
-unencrypted HTTP. Remote access requires a later authenticated TLS design with
-explicit proxy trust and multi-user authorization.
+bounded control operations. Mutations require a durable proposal followed by an
+exact confirmation phrase within five minutes. Do not weaken that two-phase gate
+or expose its bearer token over unencrypted HTTP. Remote access requires a later
+authenticated TLS design with explicit proxy trust and multi-user authorization.
 
 ## Action policy
 

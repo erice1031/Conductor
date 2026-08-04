@@ -1,8 +1,15 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { createServer, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import type {
   ArtifactRegistry,
+  ControlActionStore,
+  ControlActionType,
   MissionControlQueryStore,
   TaskQueryStore,
   WorkflowStore,
@@ -10,7 +17,11 @@ import type {
 import { dashboardCss, dashboardHtml, dashboardJs } from "./assets.js";
 
 export interface MissionControlStore
-  extends TaskQueryStore, ArtifactRegistry, MissionControlQueryStore {
+  extends
+    TaskQueryStore,
+    ArtifactRegistry,
+    MissionControlQueryStore,
+    ControlActionStore {
   listWorkflows(
     limit: number,
   ): Promise<Awaited<ReturnType<WorkflowStore["listWorkflows"]>>>;
@@ -45,12 +56,7 @@ export class MissionControlServer {
     this.#tokenDigest = digest(options.token);
     this.#store = options.store;
     this.#server = createServer((request, response) => {
-      void this.#handle(
-        request.method ?? "GET",
-        request.url ?? "/",
-        request.headers.authorization,
-        response,
-      );
+      void this.#handle(request, response);
     });
   }
 
@@ -76,24 +82,19 @@ export class MissionControlServer {
   }
 
   async #handle(
-    method: string,
-    rawUrl: string,
-    authorization: string | undefined,
+    request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
     setSecurityHeaders(response);
-    const url = new URL(rawUrl, "http://localhost");
-    if (method !== "GET") {
-      response.setHeader("Allow", "GET");
-      return json(response, 405, { error: "Method not allowed." });
-    }
-    if (url.pathname === "/")
+    const method = request.method ?? "GET";
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (method === "GET" && url.pathname === "/")
       return send(response, 200, "text/html; charset=utf-8", dashboardHtml);
-    if (url.pathname === "/styles.css")
+    if (method === "GET" && url.pathname === "/styles.css")
       return send(response, 200, "text/css; charset=utf-8", dashboardCss);
-    if (url.pathname === "/app.js")
+    if (method === "GET" && url.pathname === "/app.js")
       return send(response, 200, "text/javascript; charset=utf-8", dashboardJs);
-    if (!this.#authorized(authorization)) {
+    if (!this.#authorized(request.headers.authorization)) {
       response.setHeader(
         "WWW-Authenticate",
         'Bearer realm="Conductor Mission Control"',
@@ -101,6 +102,45 @@ export class MissionControlServer {
       return json(response, 401, { error: "Authentication required." });
     }
     try {
+      if (method === "POST" && url.pathname === "/api/actions") {
+        const body = await readJsonBody(request);
+        const type = body.type;
+        const targetId = body.targetId;
+        if (!isControlActionType(type) || typeof targetId !== "string") {
+          throw new Error("Action type and targetId are required.");
+        }
+        return json(
+          response,
+          201,
+          await this.#store.proposeControlAction(
+            type,
+            targetId,
+            "mission-control:local-operator",
+          ),
+        );
+      }
+      const actionConfirmation = /^\/api\/actions\/([^/]+)\/confirm$/.exec(
+        url.pathname,
+      );
+      if (method === "POST" && actionConfirmation?.[1] !== undefined) {
+        const id = decodeURIComponent(actionConfirmation[1]);
+        if (id.length === 0 || id.includes("/")) {
+          throw new Error("Control action ID is invalid.");
+        }
+        const body = await readJsonBody(request);
+        if (typeof body.confirmationPhrase !== "string") {
+          throw new Error("confirmationPhrase is required.");
+        }
+        return json(
+          response,
+          200,
+          await this.#store.confirmControlAction(id, body.confirmationPhrase),
+        );
+      }
+      if (method !== "GET") {
+        response.setHeader("Allow", "GET, POST");
+        return json(response, 405, { error: "Method not allowed." });
+      }
       if (url.pathname === "/api/health")
         return json(response, 200, { status: "ok" });
       if (url.pathname === "/api/tasks") {
@@ -173,6 +213,38 @@ function routeId(pathname: string, prefix: string): string | undefined {
   const encoded = pathname.slice(prefix.length);
   if (encoded.length === 0 || encoded.includes("/")) return undefined;
   return decodeURIComponent(encoded);
+}
+
+function isControlActionType(value: unknown): value is ControlActionType {
+  return (
+    value === "task_cancel" ||
+    value === "workflow_pause" ||
+    value === "workflow_resume"
+  );
+}
+
+async function readJsonBody(
+  request: IncomingMessage,
+): Promise<Record<string, unknown>> {
+  if (request.headers["content-type"] !== "application/json") {
+    throw new Error("Content-Type must be application/json.");
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) {
+      throw new Error("Request body contains unsupported data.");
+    }
+    const buffer = Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 8_192) throw new Error("Request body exceeds 8192 bytes.");
+    chunks.push(buffer);
+  }
+  const value = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Request body must be a JSON object.");
+  }
+  return value as Record<string, unknown>;
 }
 
 function setSecurityHeaders(response: ServerResponse): void {

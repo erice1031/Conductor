@@ -201,6 +201,19 @@ most recent recorded failure yields `degraded`; a most recent success or
 cancellation yields `healthy`. Counts and last-seen timestamps provide context.
 This is historical health evidence, not a heartbeat or process-liveness claim.
 
+Control mutations use a durable two-phase protocol. A bearer-authenticated
+operator proposes one typed action against one target; SQLite stores the exact
+summary, requester, SHA-256 confirmation digest, and five-minute expiry. A
+second request must reproduce the generated phrase before the action and its
+confirmation record are committed in one transaction.
+
+Pausing a workflow changes its status to `paused` and returns unclaimed `ready`
+steps to `pending`. Running steps may finish, but status derivation preserves
+the pause while unfinished work remains. The executor treats `paused` as a clean
+stopping condition. Resume restores scheduling. Task cancellation uses the same
+immediate-pending versus cooperative-in-flight semantics as the CLI and records
+its Mission Control requester in task audit history.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

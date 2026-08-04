@@ -475,4 +475,65 @@ describe("SqliteStore", () => {
     expect(await store.listBudgetCharges(second.id)).toEqual([]);
     store.close();
   });
+
+  it("requires exact durable confirmation for task and workflow controls", async () => {
+    const store = new SqliteStore(":memory:");
+    const task = (
+      await store.create({ goal: "Cancelable", capability: "planning" })
+    ).task;
+    const cancellation = await store.proposeControlAction(
+      "task_cancel",
+      task.id,
+      "operator",
+    );
+    await expect(
+      store.confirmControlAction(cancellation.action.id, "wrong phrase"),
+    ).rejects.toThrow("does not match");
+    expect((await store.get(task.id))?.status).toBe("pending");
+    await store.confirmControlAction(
+      cancellation.action.id,
+      cancellation.confirmationPhrase,
+    );
+    expect((await store.get(task.id))?.status).toBe("cancelled");
+    expect(
+      (await store.list(task.id)).some(
+        (event) =>
+          event.type === "task.cancelled" &&
+          event.attributes.source === "mission-control",
+      ),
+    ).toBe(true);
+
+    const workflowTask = (
+      await store.create({ goal: "Workflow step", capability: "planning" })
+    ).task;
+    const workflow = await store.createWorkflow({
+      name: "pausable",
+      steps: [{ key: "step", taskId: workflowTask.id }],
+    });
+    await store.scheduleReadySteps(workflow.id);
+    const pause = await store.proposeControlAction(
+      "workflow_pause",
+      workflow.id,
+      "operator",
+    );
+    await store.confirmControlAction(pause.action.id, pause.confirmationPhrase);
+    expect((await store.getWorkflow(workflow.id))?.status).toBe("paused");
+    expect((await store.getWorkflow(workflow.id))?.steps[0]?.status).toBe(
+      "pending",
+    );
+    expect(await store.scheduleReadySteps(workflow.id)).toEqual([]);
+
+    const resume = await store.proposeControlAction(
+      "workflow_resume",
+      workflow.id,
+      "operator",
+    );
+    await store.confirmControlAction(
+      resume.action.id,
+      resume.confirmationPhrase,
+    );
+    expect((await store.getWorkflow(workflow.id))?.status).toBe("running");
+    expect(await store.scheduleReadySteps(workflow.id)).toHaveLength(1);
+    store.close();
+  });
 });

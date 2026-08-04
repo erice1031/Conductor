@@ -819,6 +819,7 @@ export class WorkflowExecutor {
         throw new Error(`Workflow not found: ${workflowId}`);
       }
       if (
+        workflow.status === "paused" ||
         workflow.status === "succeeded" ||
         workflow.status === "failed" ||
         workflow.status === "cancelled"

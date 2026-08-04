@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,6 +11,10 @@ import type {
   BudgetCharge,
   BudgetScope,
   BudgetStore,
+  ControlAction,
+  ControlActionProposal,
+  ControlActionStore,
+  ControlActionType,
   ExecutionStore,
   ExecutionMetrics,
   ExecutionMetricsStore,
@@ -120,6 +124,19 @@ interface WorkflowStepRow {
   updated_at: string;
 }
 
+interface ControlActionRow {
+  id: string;
+  type: ControlActionType;
+  target_id: string;
+  status: ControlAction["status"];
+  requested_by: string;
+  summary: string;
+  confirmation_sha256: string;
+  created_at: string;
+  expires_at: string;
+  confirmed_at: string | null;
+}
+
 export class SqliteStore
   implements
     TaskStore,
@@ -131,6 +148,7 @@ export class SqliteStore
     BudgetStore,
     ArtifactRegistry,
     MissionControlQueryStore,
+    ControlActionStore,
     WorkflowStore
 {
   readonly #database: DatabaseSync;
@@ -530,6 +548,103 @@ export class SqliteStore
     }));
   }
 
+  async proposeControlAction(
+    type: ControlActionType,
+    targetId: string,
+    requestedBy: string,
+    ttlMs = 300_000,
+  ): Promise<ControlActionProposal> {
+    if (
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(targetId) ||
+      requestedBy.trim().length === 0
+    ) {
+      throw new Error("Control action target and requester are required.");
+    }
+    if (!Number.isInteger(ttlMs) || ttlMs < 30_000 || ttlMs > 900_000) {
+      throw new Error(
+        "Control action expiry must be between 30 and 900 seconds.",
+      );
+    }
+    await this.#assertControlTarget(type, targetId);
+    const id = randomUUID();
+    const created = this.#now();
+    const confirmationPhrase = controlConfirmationPhrase(type, targetId);
+    const summary = controlActionSummary(type, targetId);
+    const action: ControlAction = {
+      id,
+      type,
+      targetId,
+      status: "proposed",
+      requestedBy,
+      summary,
+      createdAt: created.toISOString(),
+      expiresAt: new Date(created.getTime() + ttlMs).toISOString(),
+    };
+    this.#database
+      .prepare(
+        `INSERT INTO control_actions
+          (id, type, target_id, status, requested_by, summary,
+           confirmation_sha256, created_at, expires_at, confirmed_at)
+         VALUES (?, ?, ?, 'proposed', ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        id,
+        type,
+        targetId,
+        requestedBy,
+        summary,
+        sha256(confirmationPhrase),
+        action.createdAt,
+        action.expiresAt,
+      );
+    return { action, confirmationPhrase };
+  }
+
+  async confirmControlAction(
+    actionId: string,
+    confirmationPhrase: string,
+  ): Promise<ControlAction> {
+    const timestamp = this.#now().toISOString();
+    this.#database.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.#database
+        .prepare("SELECT * FROM control_actions WHERE id = ?")
+        .get(actionId) as ControlActionRow | undefined;
+      if (row === undefined)
+        throw new Error(`Control action not found: ${actionId}`);
+      if (row.status !== "proposed") {
+        throw new Error(`Control action ${actionId} is already ${row.status}.`);
+      }
+      if (row.expires_at <= timestamp) {
+        this.#database
+          .prepare("UPDATE control_actions SET status = 'expired' WHERE id = ?")
+          .run(actionId);
+        this.#database.exec("COMMIT");
+        throw new Error(`Control action ${actionId} has expired.`);
+      }
+      if (sha256(confirmationPhrase) !== row.confirmation_sha256) {
+        throw new Error("Control action confirmation phrase does not match.");
+      }
+      this.#applyControlAction(
+        row.type,
+        row.target_id,
+        row.requested_by,
+        timestamp,
+      );
+      this.#database
+        .prepare(
+          `UPDATE control_actions
+           SET status = 'confirmed', confirmed_at = ? WHERE id = ?`,
+        )
+        .run(timestamp, actionId);
+      this.#database.exec("COMMIT");
+    } catch (error) {
+      if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
+      throw error;
+    }
+    return (await this.#getControlAction(actionId))!;
+  }
+
   async createWorkflow(input: NewWorkflowGraph): Promise<WorkflowGraph> {
     validateWorkflow(input);
     if (input.idempotencyKey !== undefined) {
@@ -674,6 +789,7 @@ export class SqliteStore
       throw new Error(`Workflow not found: ${workflowId}`);
     }
     if (
+      current.status === "paused" ||
       current.status === "succeeded" ||
       current.status === "failed" ||
       current.status === "cancelled"
@@ -1329,6 +1445,22 @@ export class SqliteStore
         ON artifacts(created_at DESC);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (10, datetime('now'));
+      CREATE TABLE IF NOT EXISTS control_actions (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        confirmation_sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        confirmed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS control_actions_status
+        ON control_actions(status, expires_at);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (11, datetime('now'));
     `);
   }
 
@@ -1344,7 +1476,10 @@ export class SqliteStore
     }[];
     const counts = new Map(statuses.map((row) => [row.status, row.count]));
     const total = statuses.reduce((sum, row) => sum + row.count, 0);
-    const status: WorkflowStatus =
+    const workflow = this.#database
+      .prepare("SELECT status FROM workflows WHERE id = ?")
+      .get(workflowId) as { status: WorkflowStatus };
+    const derived: WorkflowStatus =
       (counts.get("failed") ?? 0) > 0
         ? "failed"
         : total > 0 && (counts.get("succeeded") ?? 0) === total
@@ -1355,9 +1490,124 @@ export class SqliteStore
               (counts.get("running") ?? 0) === 0
             ? "cancelled"
             : "running";
+    const status: WorkflowStatus =
+      workflow.status === "paused" && derived === "running"
+        ? "paused"
+        : derived;
     this.#database
       .prepare("UPDATE workflows SET status = ?, updated_at = ? WHERE id = ?")
       .run(status, timestamp, workflowId);
+  }
+
+  async #assertControlTarget(
+    type: ControlActionType,
+    targetId: string,
+  ): Promise<void> {
+    if (type === "task_cancel") {
+      const task = await this.get(targetId);
+      if (task === undefined) throw new Error(`Task not found: ${targetId}`);
+      if (task.status === "succeeded" || task.status === "failed") {
+        throw new Error(
+          `Task ${targetId} cannot be cancelled from terminal status '${task.status}'.`,
+        );
+      }
+      return;
+    }
+    const workflow = await this.getWorkflow(targetId);
+    if (workflow === undefined)
+      throw new Error(`Workflow not found: ${targetId}`);
+    if (
+      type === "workflow_pause" &&
+      !["pending", "running"].includes(workflow.status)
+    ) {
+      throw new Error(
+        `Workflow ${targetId} cannot be paused from '${workflow.status}'.`,
+      );
+    }
+    if (type === "workflow_resume" && workflow.status !== "paused") {
+      throw new Error(`Workflow ${targetId} is not paused.`);
+    }
+  }
+
+  #applyControlAction(
+    type: ControlActionType,
+    targetId: string,
+    requestedBy: string,
+    timestamp: string,
+  ): void {
+    if (type === "task_cancel") {
+      const row = this.#database
+        .prepare("SELECT status FROM tasks WHERE id = ?")
+        .get(targetId) as { status: TaskStatus } | undefined;
+      if (row === undefined) throw new Error(`Task not found: ${targetId}`);
+      if (
+        row.status === "cancelled" ||
+        row.status === "cancellation_requested"
+      ) {
+        return;
+      }
+      if (row.status === "succeeded" || row.status === "failed") {
+        throw new Error(
+          `Task ${targetId} cannot be cancelled from terminal status '${row.status}'.`,
+        );
+      }
+      const immediate = row.status === "pending";
+      this.#database
+        .prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?")
+        .run(
+          immediate ? "cancelled" : "cancellation_requested",
+          timestamp,
+          targetId,
+        );
+      this.#database
+        .prepare(
+          `INSERT INTO audit_events
+            (id, task_id, type, occurred_at, attributes)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          randomUUID(),
+          targetId,
+          immediate ? "task.cancelled" : "task.cancellation_requested",
+          timestamp,
+          JSON.stringify({ requestedBy, source: "mission-control" }),
+        );
+      return;
+    }
+    if (type === "workflow_pause") {
+      const result = this.#database
+        .prepare(
+          `UPDATE workflows SET status = 'paused', updated_at = ?
+           WHERE id = ? AND status IN ('pending', 'running')`,
+        )
+        .run(timestamp, targetId);
+      if (result.changes !== 1) {
+        throw new Error(`Workflow ${targetId} is not eligible to pause.`);
+      }
+      this.#database
+        .prepare(
+          `UPDATE workflow_steps SET status = 'pending', updated_at = ?
+           WHERE workflow_id = ? AND status = 'ready'`,
+        )
+        .run(timestamp, targetId);
+      return;
+    }
+    const result = this.#database
+      .prepare(
+        `UPDATE workflows SET status = 'running', updated_at = ?
+         WHERE id = ? AND status = 'paused'`,
+      )
+      .run(timestamp, targetId);
+    if (result.changes !== 1) {
+      throw new Error(`Workflow ${targetId} is not eligible to resume.`);
+    }
+  }
+
+  async #getControlAction(id: string): Promise<ControlAction | undefined> {
+    const row = this.#database
+      .prepare("SELECT * FROM control_actions WHERE id = ?")
+      .get(id) as ControlActionRow | undefined;
+    return row === undefined ? undefined : toControlAction(row);
   }
 
   #toTask(row: TaskRow): Task {
@@ -1421,6 +1671,45 @@ function validateBudgetScope(scope: BudgetScope): void {
   ) {
     throw new Error("Budget limits require positive integer bounds.");
   }
+}
+
+function controlConfirmationPhrase(
+  type: ControlActionType,
+  targetId: string,
+): string {
+  return `CONFIRM ${type.toUpperCase()} ${targetId}`;
+}
+
+function controlActionSummary(
+  type: ControlActionType,
+  targetId: string,
+): string {
+  switch (type) {
+    case "task_cancel":
+      return `Cancel task ${targetId}. Running effects may already have occurred.`;
+    case "workflow_pause":
+      return `Pause workflow ${targetId} after allowing running steps to drain.`;
+    case "workflow_resume":
+      return `Resume dependency scheduling for workflow ${targetId}.`;
+  }
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function toControlAction(row: ControlActionRow): ControlAction {
+  return {
+    id: row.id,
+    type: row.type,
+    targetId: row.target_id,
+    status: row.status,
+    requestedBy: row.requested_by,
+    summary: row.summary,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    ...(row.confirmed_at === null ? {} : { confirmedAt: row.confirmed_at }),
+  };
 }
 
 function validateWorkflow(input: NewWorkflowGraph): void {

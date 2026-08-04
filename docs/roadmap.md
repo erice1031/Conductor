@@ -78,7 +78,8 @@ and explains every routing and retry decision.
 
 - [x] Add an authenticated control API and browser UI.
 - [x] Show queues, approvals, traces, costs, artifacts, and agent health.
-- Add pause, cancel, retry, and safe replay controls.
+- [x] Add exact approval-gated pause, resume, and cancel controls.
+- Add retry and safe replay controls.
 - Add notifications without granting notification channels execution authority.
 
 Exit criterion: an operator can understand and control every active workflow

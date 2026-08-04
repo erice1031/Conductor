@@ -99,6 +99,28 @@ describe("MissionControlServer", () => {
         status: "degraded",
       }),
     ]);
+    const proposalResponse = await fetch(`${base}/api/actions`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "task_cancel", targetId: task.id }),
+    });
+    expect(proposalResponse.status).toBe(201);
+    const proposal = (await proposalResponse.json()) as {
+      action: { id: string };
+      confirmationPhrase: string;
+    };
+    const confirmation = await fetch(
+      `${base}/api/actions/${proposal.action.id}/confirm`,
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmationPhrase: proposal.confirmationPhrase,
+        }),
+      },
+    );
+    expect(confirmation.status).toBe(200);
+    expect((await store.get(task.id))?.status).toBe("cancellation_requested");
   });
 
   it("rejects weak tokens, invalid limits, writes, and missing resources", async () => {

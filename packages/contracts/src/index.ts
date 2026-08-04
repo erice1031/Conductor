@@ -38,7 +38,7 @@ export interface TaskCreation {
 }
 
 export type WorkflowStatus =
-  "pending" | "running" | "succeeded" | "failed" | "cancelled";
+  "pending" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
 export type WorkflowStepStatus =
   "pending" | "ready" | "running" | "succeeded" | "failed" | "cancelled";
 export type WorkflowAccessMode = "read" | "write";
@@ -272,6 +272,41 @@ export interface AgentHealth {
 export interface MissionControlQueryStore {
   listPendingApprovals(limit: number): Promise<readonly Task[]>;
   listAgentHealth(limit: number): Promise<readonly AgentHealth[]>;
+}
+
+export type ControlActionType =
+  "task_cancel" | "workflow_pause" | "workflow_resume";
+export type ControlActionStatus =
+  "proposed" | "confirmed" | "expired" | "rejected";
+
+export interface ControlAction {
+  readonly id: string;
+  readonly type: ControlActionType;
+  readonly targetId: string;
+  readonly status: ControlActionStatus;
+  readonly requestedBy: string;
+  readonly summary: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly confirmedAt?: string;
+}
+
+export interface ControlActionProposal {
+  readonly action: ControlAction;
+  readonly confirmationPhrase: string;
+}
+
+export interface ControlActionStore {
+  proposeControlAction(
+    type: ControlActionType,
+    targetId: string,
+    requestedBy: string,
+    ttlMs?: number,
+  ): Promise<ControlActionProposal>;
+  confirmControlAction(
+    actionId: string,
+    confirmationPhrase: string,
+  ): Promise<ControlAction>;
 }
 
 export interface AuditEvent {
