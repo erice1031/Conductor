@@ -1,0 +1,76 @@
+# Roadmap
+
+Each milestone ends with a usable, tested vertical slice. Dates are
+intentionally excluded until provider choices and operating constraints are
+validated.
+
+## Milestone 0 — Foundation
+
+- [x] Establish repository and workspace layout.
+- [x] Define provider-independent contracts.
+- [x] Implement task creation, deterministic routing, approval gating, and local
+      execution.
+- [x] Add strict TypeScript, linting, formatting, and tests.
+- [x] Document architecture, risks, and security policy.
+
+Exit criterion: the local demonstration passes the full validation suite.
+
+## Milestone 1 — Durable single-agent workflow
+
+- Add validated configuration loading.
+- Add SQLite development storage and migrations.
+- Add structured audit events and OpenTelemetry-compatible tracing.
+- Implement one model provider and one agent adapter.
+- Add interactive approvals bound to exact actions.
+- Add timeout, cancellation, idempotency, and retry policies.
+
+Exit criterion: an operator can submit a planning task, approve it when needed,
+and inspect a durable, attributable result after restart.
+
+## Milestone 2 — Engineering workflow
+
+- Add isolated Git workspaces.
+- Integrate one builder and one independent reviewer.
+- Add allowlisted shell and Git tools with effect declarations.
+- Produce artifacts and review evidence without automatic merge or deployment.
+- Record token use, latency, failures, and estimated cost.
+
+Exit criterion: Conductor can prepare a reviewed local change and request
+approval for a draft pull request.
+
+## Milestone 3 — Shared memory
+
+- Implement the memory ingestion and retrieval contract with provenance.
+- Evaluate GBrain against a smaller PostgreSQL/pgvector baseline.
+- Add retention, redaction, contradiction, and deletion workflows.
+- Store approved decisions and retrieve them during task planning.
+
+Exit criterion: multiple agents retrieve the same cited project decisions while
+transactional task state remains independent.
+
+## Milestone 4 — Multi-agent workflows
+
+- Add a durable workflow graph and dependency scheduling.
+- Support parallel read-only steps and controlled write serialization.
+- Add reconciliation and reviewer loops with bounded retries.
+- Add budgets at task, workflow, agent, and provider levels.
+
+Exit criterion: a research-build-review workflow survives process interruption
+and explains every routing and retry decision.
+
+## Milestone 5 — Mission Control
+
+- Add an authenticated control API and browser UI.
+- Show queues, approvals, traces, costs, artifacts, and agent health.
+- Add pause, cancel, retry, and safe replay controls.
+- Add notifications without granting notification channels execution authority.
+
+Exit criterion: an operator can understand and control every active workflow
+from one interface.
+
+## Later
+
+Provider scorecards, recommended routing adjustments, scheduling, OpenClaw,
+Synology, GitHub, MCP, Gmail, Calendar, Slack, Home Assistant, and plugin
+discovery are later integrations. Each must pass the same contracts, security
+model, and audit requirements.

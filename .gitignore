@@ -1,0 +1,18 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Runtime data is local and may contain sensitive material.
+brain/*
+!brain/.gitkeep
+logs/*
+!logs/.gitkeep
+secrets/*
+!secrets/.gitignore
+workspaces/*
+!workspaces/.gitkeep

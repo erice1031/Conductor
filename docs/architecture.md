@@ -1,0 +1,143 @@
+# Architecture
+
+## Context
+
+Conductor coordinates heterogeneous AI workers without making any model, agent
+framework, memory store, or tool runtime the center of the system. OpenClaw,
+GBrain, Codex, Claude Code, Gemini, Ollama, and future systems are adapters at
+the platform boundary.
+
+## System shape
+
+```text
+Operator / API / UI
+        |
+Application core
+  task lifecycle
+  routing policy
+  approval gates
+  workflow execution
+        |
+Stable contracts (ports)
+        |
+Adapters
+  models | agents | memory | tools | storage | telemetry | notifications
+        |
+External systems and isolated workspaces
+```
+
+The dependency direction always points inward. The core imports contracts but
+does not import a provider SDK.
+
+## Components
+
+### Contracts
+
+`@conductor/contracts` contains domain values and narrow interfaces. It is the
+compatibility boundary between orchestration and integrations. Contracts remain
+small and should evolve through deliberate, versioned changes.
+
+### Core
+
+`@conductor/core` owns task lifecycle and orchestration policy. It creates no
+network clients, reads no environment variables, and knows no vendor names.
+Composition roots inject every capability.
+
+### Adapters
+
+`@conductor/adapters` will contain separately testable implementations of the
+contracts. The first adapters are in-memory storage, deterministic routing, and
+a deny-by-default approval policy. Provider-specific adapters should eventually
+move into focused workspace packages when their dependency weight warrants it.
+
+### Entry points
+
+Applications are composition roots. The CLI currently demonstrates a complete
+local task lifecycle. A control API and Mission Control UI can be added without
+moving policy into presentation layers.
+
+## Task lifecycle
+
+```text
+pending -> planning -> [awaiting_approval] -> running -> succeeded
+                                                |
+                                                +-> failed
+
+awaiting_approval -> cancelled
+```
+
+The application core owns transitions. Persistent stores will enforce optimistic
+concurrency so multiple workers cannot advance one task simultaneously.
+
+## Routing
+
+Routing begins as deterministic policy:
+
+1. Classify a task into an explicit capability.
+2. Filter agents by availability, permissions, and capability.
+3. Apply ordered, versioned rules.
+4. Record the chosen agent and human-readable reason.
+5. Fail closed when no valid route exists.
+
+Historical scorecards may later recommend policy changes. They must not silently
+rewrite routing policy.
+
+## Approvals and risk
+
+Every task has a risk level. Low-risk work can be automatic when policy permits.
+Other work enters an approval state before execution. Tools will also carry
+declared effects such as read, write, external communication, deletion, secret
+access, or deployment. The strictest applicable policy wins.
+
+An approval records the exact proposed action, actor, scope, expiration, and
+decision. Approval of one action cannot authorize a materially different one.
+
+## Workspaces and isolation
+
+Each execution receives a scoped workspace. Code work should use Git worktrees
+or equivalent isolated checkouts. Tool adapters receive allowlisted capabilities
+rather than unrestricted host access. Network and filesystem boundaries will be
+explicit.
+
+## Memory
+
+Memory is a port with ingestion, retrieval, provenance, retention, and deletion
+policies. GBrain is an initial candidate adapter, not a source of truth for task
+state. Operational state belongs in the task store; knowledge belongs in memory.
+Every retrieved item must retain provenance.
+
+## Observability
+
+Every execution will emit a trace containing:
+
+- task, workflow, and execution identifiers;
+- routing policy version and rationale;
+- agent, model, and tool identifiers;
+- timing, token usage, and estimated cost;
+- approval and policy decisions;
+- input/output artifact hashes;
+- errors and retry decisions.
+
+Sensitive content is redacted before emission. Logs are not memory.
+
+## Persistence
+
+The MVP should use PostgreSQL for tasks, workflows, approvals, and audit
+metadata. A local SQLite adapter can support development. Blob artifacts belong
+in object storage or the filesystem behind an artifact contract. Vector or graph
+memory is separate from transactional state.
+
+## Deployment
+
+The first supported topology is a single trusted Mac host with isolated local
+workers and durable backups. Processes should later be containerizable, but the
+domain model must not depend on Docker or Kubernetes.
+
+## Non-goals for the first milestone
+
+- Unattended production deployments
+- Automatic email or messaging
+- Self-modifying routing policy
+- Broad home-directory or mailbox ingestion
+- A plugin marketplace
+- Distributed workflow execution

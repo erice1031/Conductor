@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+brain
+logs
+secrets
+workspaces
+package-lock.json

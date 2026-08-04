@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "routing": {
+    "defaultAgentId": "planner",
+    "rules": [
+      {
+        "capability": "planning",
+        "agentId": "planner",
+        "priority": 100
+      }
+    ]
+  },
+  "approvals": {
+    "default": "require",
+    "automaticRiskLevels": ["low"]
+  }
+}
