@@ -15,6 +15,19 @@ describe("parseCommand", () => {
       branch: "conductor/fix",
       json: false,
     });
+    expect(
+      parseCommand([
+        "plan",
+        "Retry safely",
+        "--idempotency-key",
+        "job:2026-08-04/1",
+      ]),
+    ).toEqual({
+      kind: "plan",
+      goal: "Retry safely",
+      idempotencyKey: "job:2026-08-04/1",
+      json: false,
+    });
   });
 
   it("keeps legacy flags and plain planning prompts compatible", () => {
@@ -33,6 +46,9 @@ describe("parseCommand", () => {
     expect(() => parseCommand(["accept", "task-1"])).toThrow(
       "accept requires a builder task ID and branch name",
     );
+    expect(() =>
+      parseCommand(["plan", "Task", "--idempotency-key", "bad key"]),
+    ).toThrow("--idempotency-key requires");
   });
 
   it("parses durable task history commands", () => {

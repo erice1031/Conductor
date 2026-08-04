@@ -8,6 +8,7 @@ import type {
   ExecutionStore,
   NewTask,
   Task,
+  TaskCreation,
   TaskDetails,
   TaskExecution,
   TaskQueryStore,
@@ -17,6 +18,7 @@ import type {
 
 interface TaskRow {
   id: string;
+  idempotency_key: string | null;
   goal: string;
   capability: string;
   risk: Task["risk"];
@@ -60,10 +62,23 @@ export class SqliteStore
     this.#database.close();
   }
 
-  async create(input: NewTask): Promise<Task> {
+  async create(input: NewTask): Promise<TaskCreation> {
+    if (input.idempotencyKey !== undefined) {
+      const existing = this.#database
+        .prepare("SELECT * FROM tasks WHERE idempotency_key = ?")
+        .get(input.idempotencyKey) as TaskRow | undefined;
+      if (existing !== undefined) {
+        const task = this.#toTask(existing);
+        this.#assertMatchingTask(task, input);
+        return { task, created: false };
+      }
+    }
     const timestamp = this.#now().toISOString();
     const task: Task = {
       id: randomUUID(),
+      ...(input.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: input.idempotencyKey }),
       goal: input.goal,
       capability: input.capability,
       risk: input.risk ?? "low",
@@ -75,11 +90,12 @@ export class SqliteStore
     this.#database
       .prepare(
         `INSERT INTO tasks
-          (id, goal, capability, risk, status, created_at, updated_at, metadata)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          (id, idempotency_key, goal, capability, risk, status, created_at, updated_at, metadata)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         task.id,
+        task.idempotencyKey ?? null,
         task.goal,
         task.capability,
         task.risk,
@@ -88,7 +104,7 @@ export class SqliteStore
         task.updatedAt,
         JSON.stringify(task.metadata),
       );
-    return task;
+    return { task, created: true };
   }
 
   async get(id: string): Promise<Task | undefined> {
@@ -261,11 +277,26 @@ export class SqliteStore
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (1, datetime('now'));
     `);
+    const columns = this.#database
+      .prepare("PRAGMA table_info(tasks)")
+      .all() as unknown as { name: string }[];
+    if (!columns.some((column) => column.name === "idempotency_key")) {
+      this.#database.exec("ALTER TABLE tasks ADD COLUMN idempotency_key TEXT;");
+    }
+    this.#database.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS tasks_idempotency_key
+        ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (2, datetime('now'));
+    `);
   }
 
   #toTask(row: TaskRow): Task {
     return {
       id: row.id,
+      ...(row.idempotency_key === null
+        ? {}
+        : { idempotencyKey: row.idempotency_key }),
       goal: row.goal,
       capability: row.capability,
       risk: row.risk,
@@ -274,5 +305,18 @@ export class SqliteStore
       updatedAt: row.updated_at,
       metadata: JSON.parse(row.metadata) as Record<string, unknown>,
     };
+  }
+
+  #assertMatchingTask(task: Task, input: NewTask): void {
+    if (
+      task.goal !== input.goal ||
+      task.capability !== input.capability ||
+      task.risk !== (input.risk ?? "low") ||
+      JSON.stringify(task.metadata) !== JSON.stringify(input.metadata ?? {})
+    ) {
+      throw new Error(
+        `Idempotency key '${String(input.idempotencyKey)}' is already bound to a different task.`,
+      );
+    }
   }
 }

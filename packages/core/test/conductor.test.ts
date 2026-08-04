@@ -4,7 +4,11 @@ import {
   DeterministicTaskRouter,
   InMemoryTaskStore,
 } from "../../adapters/src/index.js";
-import type { Agent, ApprovalProvider } from "../../contracts/src/index.js";
+import type {
+  Agent,
+  ApprovalProvider,
+  TaskExecution,
+} from "../../contracts/src/index.js";
 import { Conductor, EngineeringWorkflow } from "../src/index.js";
 
 const agent: Agent = {
@@ -101,6 +105,69 @@ describe("Conductor", () => {
     expect(() =>
       conductor.createTask({ goal: " ", capability: "planning" }),
     ).toThrow("A task goal is required.");
+    expect(() =>
+      conductor.createTask({
+        goal: "Valid goal",
+        capability: "planning",
+        idempotencyKey: "not valid",
+      }),
+    ).toThrow("An idempotency key must contain");
+  });
+
+  it("reuses a keyed task and its successful execution", async () => {
+    const execute = vi.fn(async () => ({ plan: ["once"] }));
+    const executions = new Map<string, TaskExecution>();
+    const tasks = new InMemoryTaskStore();
+    const conductor = new Conductor({
+      agents: [{ ...agent, execute }],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks,
+      executions: {
+        save: async (execution) => {
+          executions.set(execution.taskId, execution);
+        },
+        getExecution: async (taskId) => executions.get(taskId),
+      },
+    });
+    const input = {
+      goal: "Create one plan",
+      capability: "planning",
+      idempotencyKey: "plan-once",
+    } as const;
+
+    const firstTask = await conductor.createTask(input);
+    const firstExecution = await conductor.execute(firstTask.id);
+    const secondTask = await conductor.createTask(input);
+    const secondExecution = await conductor.execute(secondTask.id);
+
+    expect(secondTask.id).toBe(firstTask.id);
+    expect(secondExecution).toEqual(firstExecution);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it("rejects reuse of a key with a different task", async () => {
+    const conductor = new Conductor({
+      agents: [agent],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([]),
+      tasks: new InMemoryTaskStore(),
+    });
+    await conductor.createTask({
+      goal: "First",
+      capability: "planning",
+      idempotencyKey: "same-key",
+    });
+
+    await expect(
+      conductor.createTask({
+        goal: "Second",
+        capability: "planning",
+        idempotencyKey: "same-key",
+      }),
+    ).rejects.toThrow("already bound to a different task");
   });
 });
 
@@ -116,6 +183,7 @@ describe("EngineeringWorkflow", () => {
   it("reviews only after the builder succeeds", async () => {
     const builderExecute = vi.fn(async () => ({ workspace: "task" }));
     const reviewerExecute = vi.fn(async () => ({ findings: [] }));
+    const executions = new Map<string, TaskExecution>();
     const conductor = new Conductor({
       agents: [
         {
@@ -143,11 +211,21 @@ describe("EngineeringWorkflow", () => {
         { capability: "code_review", agentId: "reviewer", priority: 100 },
       ]),
       tasks: new InMemoryTaskStore(),
+      executions: {
+        save: async (execution) => {
+          executions.set(execution.taskId, execution);
+        },
+        getExecution: async (taskId) => executions.get(taskId),
+      },
     });
 
-    const result = await new EngineeringWorkflow(conductor).run("Make change");
+    const workflow = new EngineeringWorkflow(conductor);
+    const result = await workflow.run("Make change", "workflow-once");
+    const replay = await workflow.run("Make change", "workflow-once");
 
     expect(result.reviewTask.metadata.sourceTaskId).toBe(result.builderTask.id);
+    expect(replay.builderTask.id).toBe(result.builderTask.id);
+    expect(replay.reviewTask.id).toBe(result.reviewTask.id);
     expect(builderExecute).toHaveBeenCalledOnce();
     expect(reviewerExecute).toHaveBeenCalledOnce();
   });

@@ -13,6 +13,7 @@ export type TaskStatus =
 
 export interface Task {
   readonly id: TaskId;
+  readonly idempotencyKey?: string;
   readonly goal: string;
   readonly capability: string;
   readonly risk: RiskLevel;
@@ -23,10 +24,16 @@ export interface Task {
 }
 
 export interface NewTask {
+  readonly idempotencyKey?: string;
   readonly goal: string;
   readonly capability: string;
   readonly risk?: RiskLevel;
   readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface TaskCreation {
+  readonly task: Task;
+  readonly created: boolean;
 }
 
 export interface TaskExecution {
@@ -98,7 +105,7 @@ export interface TaskRouter {
 }
 
 export interface TaskStore {
-  create(input: NewTask): Promise<Task>;
+  create(input: NewTask): Promise<TaskCreation>;
   get(id: TaskId): Promise<Task | undefined>;
   updateStatus(id: TaskId, status: TaskStatus): Promise<Task>;
 }

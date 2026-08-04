@@ -7,6 +7,7 @@ import type {
   NewTask,
   RoutingDecision,
   Task,
+  TaskCreation,
   TaskRouter,
   TaskStatus,
   TaskStore,
@@ -28,10 +29,22 @@ export class InMemoryTaskStore implements TaskStore {
     this.#now = now;
   }
 
-  async create(input: NewTask): Promise<Task> {
+  async create(input: NewTask): Promise<TaskCreation> {
+    if (input.idempotencyKey !== undefined) {
+      const existing = [...this.#tasks.values()].find(
+        (task) => task.idempotencyKey === input.idempotencyKey,
+      );
+      if (existing !== undefined) {
+        assertMatchingTask(existing, input);
+        return { task: existing, created: false };
+      }
+    }
     const timestamp = this.#now().toISOString();
     const task: Task = {
       id: randomUUID(),
+      ...(input.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: input.idempotencyKey }),
       goal: input.goal,
       capability: input.capability,
       risk: input.risk ?? "low",
@@ -41,7 +54,7 @@ export class InMemoryTaskStore implements TaskStore {
       metadata: input.metadata ?? {},
     };
     this.#tasks.set(task.id, task);
-    return task;
+    return { task, created: true };
   }
 
   async get(id: string): Promise<Task | undefined> {
@@ -60,6 +73,20 @@ export class InMemoryTaskStore implements TaskStore {
     };
     this.#tasks.set(id, updated);
     return updated;
+  }
+}
+
+function assertMatchingTask(task: Task, input: NewTask): void {
+  const metadata = input.metadata ?? {};
+  if (
+    task.goal !== input.goal ||
+    task.capability !== input.capability ||
+    task.risk !== (input.risk ?? "low") ||
+    JSON.stringify(task.metadata) !== JSON.stringify(metadata)
+  ) {
+    throw new Error(
+      `Idempotency key '${String(input.idempotencyKey)}' is already bound to a different task.`,
+    );
   }
 }
 

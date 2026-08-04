@@ -171,6 +171,11 @@ in object storage or the filesystem behind an artifact contract. Vector or graph
 memory is separate from transactional state. Query adapters expose bounded
 history and detail reads without coupling operator interfaces to SQLite.
 
+Task creation supports durable idempotency keys enforced by a unique
+transactional index. Matching retries reuse the original task and its saved
+successful execution. Rebinding a key to different inputs fails, as does
+implicit execution from an in-progress, failed, or cancelled state.
+
 ## Deployment
 
 The first supported topology is a single trusted Mac host with isolated local

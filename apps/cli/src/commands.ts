@@ -1,37 +1,28 @@
 export type CliCommand =
   | { readonly kind: "help"; readonly json: false }
-  | { readonly kind: "plan"; readonly goal: string; readonly json: boolean }
-  | { readonly kind: "build"; readonly goal: string; readonly json: boolean }
-  | { readonly kind: "run"; readonly goal: string; readonly json: boolean }
-  | {
-      readonly kind: "review";
-      readonly taskId: string;
-      readonly focus?: string;
+  | ((
+      | { readonly kind: "plan"; readonly goal: string }
+      | { readonly kind: "build"; readonly goal: string }
+      | { readonly kind: "run"; readonly goal: string }
+      | {
+          readonly kind: "review";
+          readonly taskId: string;
+          readonly focus?: string;
+        }
+      | { readonly kind: "workspaces" }
+      | { readonly kind: "tasks"; readonly limit: number }
+      | { readonly kind: "show"; readonly taskId: string }
+      | { readonly kind: "inspect"; readonly taskId: string }
+      | {
+          readonly kind: "accept";
+          readonly taskId: string;
+          readonly branch: string;
+        }
+      | { readonly kind: "discard"; readonly taskId: string }
+    ) & {
       readonly json: boolean;
-    }
-  | { readonly kind: "workspaces"; readonly json: boolean }
-  | { readonly kind: "tasks"; readonly limit: number; readonly json: boolean }
-  | {
-      readonly kind: "show";
-      readonly taskId: string;
-      readonly json: boolean;
-    }
-  | {
-      readonly kind: "inspect";
-      readonly taskId: string;
-      readonly json: boolean;
-    }
-  | {
-      readonly kind: "accept";
-      readonly taskId: string;
-      readonly branch: string;
-      readonly json: boolean;
-    }
-  | {
-      readonly kind: "discard";
-      readonly taskId: string;
-      readonly json: boolean;
-    };
+      readonly idempotencyKey?: string;
+    });
 
 const legacy: Readonly<Record<string, string>> = {
   "--build": "build",
@@ -44,8 +35,7 @@ const legacy: Readonly<Record<string, string>> = {
 };
 
 export function parseCommand(arguments_: readonly string[]): CliCommand {
-  const json = arguments_.includes("--json");
-  const args = arguments_.filter((argument) => argument !== "--json");
+  const { args, options } = parseGlobalOptions(arguments_);
   if (
     args.length === 0 ||
     args[0] === "help" ||
@@ -64,7 +54,7 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
       return {
         kind: name,
         goal: requireJoined(values, `${name} requires a goal.`),
-        json,
+        ...options,
       };
     case "review": {
       const taskId = requireValue(
@@ -76,14 +66,14 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         kind: "review",
         taskId,
         ...(focus.length === 0 ? {} : { focus }),
-        json,
+        ...options,
       };
     }
     case "workspaces":
       if (values.length > 0) {
         throw new Error("workspaces accepts no arguments.");
       }
-      return { kind: "workspaces", json };
+      return { kind: "workspaces", ...options };
     case "tasks": {
       if (values.length > 1) {
         throw new Error("tasks accepts at most one limit.");
@@ -92,34 +82,81 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
         throw new Error("tasks limit must be an integer between 1 and 200.");
       }
-      return { kind: "tasks", limit, json };
+      return { kind: "tasks", limit, ...options };
     }
     case "show":
       return {
         kind: "show",
         taskId: requireSingle(values, "show requires one task ID."),
-        json,
+        ...options,
       };
     case "inspect":
       return {
         kind: "inspect",
         taskId: requireSingle(values, "inspect requires one builder task ID."),
-        json,
+        ...options,
       };
     case "accept":
       if (values.length !== 2) {
         throw new Error("accept requires a builder task ID and branch name.");
       }
-      return { kind: "accept", taskId: values[0]!, branch: values[1]!, json };
+      return {
+        kind: "accept",
+        taskId: values[0]!,
+        branch: values[1]!,
+        ...options,
+      };
     case "discard":
       return {
         kind: "discard",
         taskId: requireSingle(values, "discard requires one builder task ID."),
-        json,
+        ...options,
       };
     default:
-      return { kind: "plan", goal: args.join(" "), json };
+      return { kind: "plan", goal: args.join(" "), ...options };
   }
+}
+
+function parseGlobalOptions(arguments_: readonly string[]): {
+  readonly args: readonly string[];
+  readonly options: {
+    readonly json: boolean;
+    readonly idempotencyKey?: string;
+  };
+} {
+  const args: string[] = [];
+  let json = false;
+  let idempotencyKey: string | undefined;
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const argument = arguments_[index]!;
+    if (argument === "--json") {
+      json = true;
+    } else if (argument === "--idempotency-key") {
+      if (idempotencyKey !== undefined) {
+        throw new Error("--idempotency-key may be specified only once.");
+      }
+      const value = arguments_[index + 1];
+      if (
+        value === undefined ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(value)
+      ) {
+        throw new Error(
+          "--idempotency-key requires 1-180 letters, digits, or . _ : / - characters.",
+        );
+      }
+      idempotencyKey = value;
+      index += 1;
+    } else {
+      args.push(argument);
+    }
+  }
+  return {
+    args,
+    options: {
+      json,
+      ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+    },
+  };
 }
 
 function requireJoined(values: readonly string[], message: string): string {
@@ -154,5 +191,6 @@ Usage:
 
 Options:
   --json                                Emit machine-readable JSON
+  --idempotency-key <key>               Safely reuse a durable task on retry
   -h, --help                            Show this help
 `;

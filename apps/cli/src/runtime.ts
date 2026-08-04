@@ -166,7 +166,10 @@ export async function runCommand(
                   : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (workflowMode) {
-    const workflow = await new EngineeringWorkflow(conductor).run(suppliedGoal);
+    const workflow = await new EngineeringWorkflow(conductor).run(
+      suppliedGoal,
+      parsed.idempotencyKey,
+    );
     response = {
       workflow,
       builderAudit: await store.list(workflow.builderTask.id),
@@ -183,6 +186,9 @@ export async function runCommand(
     };
   } else {
     const task = await conductor.createTask({
+      ...(parsed.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: parsed.idempotencyKey }),
       goal,
       capability,
       risk: buildMode || acceptMode || discardMode ? "high" : "low",

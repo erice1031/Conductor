@@ -120,6 +120,19 @@ Add `--json` to any operational command for the complete machine-readable task,
 execution, and audit envelope. The previous `--workflow`, `--build`, and related
 flags remain compatible during the transition.
 
+For safely retryable automation, add a stable idempotency key:
+
+```bash
+npm run conductor -- plan "Plan the queue" --idempotency-key planning:queue:v1
+```
+
+The first request creates and executes the task. A matching retry reuses the
+same task and saved successful execution, including across process restarts. A
+key cannot be rebound to different task inputs, and unfinished, failed, or
+cancelled tasks are not silently rerun. Keys may contain 1–180 letters, digits,
+or `. _ : / -` characters. For `run`, Conductor derives separate build and
+review keys from the supplied key.
+
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable

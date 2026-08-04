@@ -46,12 +46,35 @@ export class Conductor {
     if (input.goal.trim().length === 0) {
       throw new Error("A task goal is required.");
     }
+    if (
+      input.idempotencyKey !== undefined &&
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(input.idempotencyKey)
+    ) {
+      throw new Error(
+        "An idempotency key must contain 1-180 letters, digits, or . _ : / - characters.",
+      );
+    }
 
     return this.#createTask(input);
   }
 
   async execute(taskId: string): Promise<TaskExecution> {
     const task = await this.#requireTask(taskId);
+    if (task.status === "succeeded") {
+      const execution = await this.#executions?.getExecution(task.id);
+      if (execution === undefined) {
+        throw new Error(
+          `Task ${task.id} succeeded without a durable execution result.`,
+        );
+      }
+      await this.#record(task.id, "task.execution_reused");
+      return execution;
+    }
+    if (task.status !== "pending") {
+      throw new Error(
+        `Task ${task.id} cannot execute from status '${task.status}'.`,
+      );
+    }
     await this.#record(task.id, "task.execution_requested");
     await this.#tasks.updateStatus(task.id, "planning");
 
@@ -137,12 +160,19 @@ export class Conductor {
   }
 
   async #createTask(input: NewTask): Promise<Task> {
-    const task = await this.#tasks.create(input);
-    await this.#record(task.id, "task.created", {
-      capability: task.capability,
-      risk: task.risk,
-    });
-    return task;
+    const creation = await this.#tasks.create(input);
+    await this.#record(
+      creation.task.id,
+      creation.created ? "task.created" : "task.creation_reused",
+      {
+        capability: creation.task.capability,
+        risk: creation.task.risk,
+        ...(creation.task.idempotencyKey === undefined
+          ? {}
+          : { idempotencyKey: creation.task.idempotencyKey }),
+      },
+    );
+    return creation.task;
   }
 
   async #record(
@@ -168,8 +198,14 @@ export class EngineeringWorkflow {
     this.#conductor = conductor;
   }
 
-  async run(goal: string): Promise<EngineeringWorkflowResult> {
+  async run(
+    goal: string,
+    idempotencyKey?: string,
+  ): Promise<EngineeringWorkflowResult> {
     const builderTask = await this.#conductor.createTask({
+      ...(idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: `${idempotencyKey}:build` }),
       goal,
       capability: "coding",
       risk: "high",
@@ -179,6 +215,9 @@ export class EngineeringWorkflow {
     });
     const builderExecution = await this.#conductor.execute(builderTask.id);
     const reviewTask = await this.#conductor.createTask({
+      ...(idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: `${idempotencyKey}:review` }),
       goal: `Review builder task ${builderTask.id}`,
       capability: "code_review",
       risk: "low",
