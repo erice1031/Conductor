@@ -166,6 +166,14 @@ describe("renderHuman", () => {
                 type: "task.created",
               },
             ],
+            spans: [
+              {
+                traceId: "0123456789abcdef0123456789abcdef",
+                spanId: "0123456789abcdef",
+                name: "conductor.task.execute",
+                status: "ok",
+              },
+            ],
           },
         },
       },
@@ -174,5 +182,7 @@ describe("renderHuman", () => {
     expect(details).toContain("Result:\nDone");
     expect(details).toContain("2026-08-04T00:00:00.000Z  task.created");
     expect(details).toContain("task.created");
+    expect(details).toContain("Trace ID: 0123456789abcdef0123456789abcdef");
+    expect(details).toContain("ok  conductor.task.execute");
   });
 });

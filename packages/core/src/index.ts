@@ -9,6 +9,8 @@ import type {
   ExecutionStore,
   TaskRouter,
   TaskStore,
+  TraceSpan,
+  TraceStore,
 } from "@conductor/contracts";
 
 export interface ConductorDependencies {
@@ -18,6 +20,7 @@ export interface ConductorDependencies {
   readonly tasks: TaskStore;
   readonly audit?: AuditStore;
   readonly executions?: ExecutionStore;
+  readonly traces?: TraceStore;
   readonly now?: () => Date;
 }
 
@@ -28,6 +31,7 @@ export class Conductor {
   readonly #tasks: TaskStore;
   readonly #audit: AuditStore | undefined;
   readonly #executions: ExecutionStore | undefined;
+  readonly #traces: TraceStore | undefined;
   readonly #now: () => Date;
 
   constructor(dependencies: ConductorDependencies) {
@@ -39,6 +43,7 @@ export class Conductor {
     this.#tasks = dependencies.tasks;
     this.#audit = dependencies.audit;
     this.#executions = dependencies.executions;
+    this.#traces = dependencies.traces;
     this.#now = dependencies.now ?? (() => new Date());
   }
 
@@ -60,6 +65,40 @@ export class Conductor {
 
   async execute(taskId: string): Promise<TaskExecution> {
     const task = await this.#requireTask(taskId);
+    const root = await this.#traces?.startSpan({
+      taskId,
+      name: "conductor.task.execute",
+      attributes: {
+        "task.capability": task.capability,
+        "task.risk": task.risk,
+      },
+    });
+    try {
+      const execution = await this.#execute(taskId, root);
+      if (root !== undefined) {
+        await this.#traces?.endSpan(root.spanId, "ok", {
+          "agent.id": execution.agentId,
+        });
+      }
+      return execution;
+    } catch (error) {
+      if (root !== undefined) {
+        await this.#traces?.endSpan(root.spanId, "error", {
+          "error.type":
+            error instanceof Error ? error.constructor.name : "Unknown",
+          "error.message":
+            error instanceof Error ? error.message : "Unknown error",
+        });
+      }
+      throw error;
+    }
+  }
+
+  async #execute(
+    taskId: string,
+    root: TraceSpan | undefined,
+  ): Promise<TaskExecution> {
+    const task = await this.#requireTask(taskId);
     if (task.status === "succeeded") {
       const execution = await this.#executions?.getExecution(task.id);
       if (execution === undefined) {
@@ -78,9 +117,15 @@ export class Conductor {
     await this.#record(task.id, "task.execution_requested");
     await this.#requireTransition(task.id, ["pending"], "planning");
 
-    const route = await this.#router.route(
-      task,
-      [...this.#agents.values()].map((agent) => agent.descriptor),
+    const route = await this.#inSpan(
+      task.id,
+      "conductor.task.route",
+      root,
+      async () =>
+        await this.#router.route(
+          task,
+          [...this.#agents.values()].map((agent) => agent.descriptor),
+        ),
     );
     await this.#record(task.id, "task.routed", {
       agentId: route.agentId,
@@ -92,14 +137,25 @@ export class Conductor {
       throw new Error(`Router selected unknown agent: ${route.agentId}`);
     }
 
-    await this.#authorize(task, route);
+    await this.#inSpan(
+      task.id,
+      "conductor.task.authorize",
+      root,
+      async () => await this.#authorize(task, route),
+    );
     const expectedStatus =
       task.risk === "low" ? "planning" : "awaiting_approval";
     await this.#requireTransition(task.id, [expectedStatus], "running");
     const startedAt = this.#now().toISOString();
 
     try {
-      const output = await agent.execute(task);
+      const output = await this.#inSpan(
+        task.id,
+        "conductor.agent.execute",
+        root,
+        async () => await agent.execute(task),
+        { "agent.id": agent.descriptor.id },
+      );
       const completedAt = this.#now().toISOString();
       const execution: TaskExecution = {
         taskId: task.id,
@@ -271,6 +327,38 @@ export class Conductor {
     throw new Error(
       `Task ${taskId} cannot transition from '${current.status}' to '${to}'.`,
     );
+  }
+
+  async #inSpan<T>(
+    taskId: string,
+    name: string,
+    parent: TraceSpan | undefined,
+    action: () => Promise<T>,
+    attributes: Readonly<Record<string, unknown>> = {},
+  ): Promise<T> {
+    if (this.#traces === undefined || parent === undefined) {
+      return await action();
+    }
+    const span = await this.#traces.startSpan({
+      taskId,
+      name,
+      traceId: parent.traceId,
+      parentSpanId: parent.spanId,
+      attributes,
+    });
+    try {
+      const result = await action();
+      await this.#traces.endSpan(span.spanId, "ok");
+      return result;
+    } catch (error) {
+      await this.#traces.endSpan(span.spanId, "error", {
+        "error.type":
+          error instanceof Error ? error.constructor.name : "Unknown",
+        "error.message":
+          error instanceof Error ? error.message : "Unknown error",
+      });
+      throw error;
+    }
   }
 }
 

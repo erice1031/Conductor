@@ -61,6 +61,7 @@ export function renderHuman(command: CliCommand, value: unknown): string {
     const task = asRecord(details.task);
     const execution = asRecord(details.execution);
     const audit = Array.isArray(details.audit) ? details.audit : [];
+    const spans = Array.isArray(details.spans) ? details.spans : [];
     const lines = [
       `Task: ${stringValue(task.id)}`,
       `Status: ${stringValue(task.status)}`,
@@ -77,6 +78,19 @@ export function renderHuman(command: CliCommand, value: unknown): string {
         "",
         "Result:",
         outputText(execution.output),
+      );
+    }
+    lines.push("", "Trace:");
+    if (spans.length === 0) {
+      lines.push("  No spans.");
+    } else {
+      const first = asRecord(spans[0]);
+      lines.push(`  Trace ID: ${stringValue(first.traceId)}`);
+      lines.push(
+        ...spans.map((item) => {
+          const span = asRecord(item);
+          return `  ${stringValue(span.status)}  ${stringValue(span.name)}  ${stringValue(span.spanId)}`;
+        }),
       );
     }
     lines.push("", "Audit:");

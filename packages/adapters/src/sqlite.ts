@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,6 +14,9 @@ import type {
   TaskQueryStore,
   TaskStatus,
   TaskStore,
+  TraceSpan,
+  TraceStatus,
+  TraceStore,
 } from "@conductor/contracts";
 
 interface TaskRow {
@@ -44,8 +47,20 @@ interface ExecutionRow {
   completed_at: string;
 }
 
+interface TraceRow {
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  task_id: string;
+  name: string;
+  started_at: string;
+  ended_at: string | null;
+  status: TraceStatus;
+  attributes: string;
+}
+
 export class SqliteStore
-  implements TaskStore, AuditStore, ExecutionStore, TaskQueryStore
+  implements TaskStore, AuditStore, ExecutionStore, TaskQueryStore, TraceStore
 {
   readonly #database: DatabaseSync;
   readonly #now: () => Date;
@@ -258,7 +273,82 @@ export class SqliteStore
       task,
       ...(execution === undefined ? {} : { execution }),
       audit: await this.list(taskId),
+      spans: await this.listSpans(taskId),
     };
+  }
+
+  async startSpan(input: {
+    readonly taskId: string;
+    readonly name: string;
+    readonly traceId?: string;
+    readonly parentSpanId?: string;
+    readonly attributes?: Readonly<Record<string, unknown>>;
+  }): Promise<TraceSpan> {
+    const span: TraceSpan = {
+      traceId: input.traceId ?? randomBytes(16).toString("hex"),
+      spanId: randomBytes(8).toString("hex"),
+      ...(input.parentSpanId === undefined
+        ? {}
+        : { parentSpanId: input.parentSpanId }),
+      taskId: input.taskId,
+      name: input.name,
+      startedAt: this.#now().toISOString(),
+      status: "unset",
+      attributes: input.attributes ?? {},
+    };
+    this.#database
+      .prepare(
+        `INSERT INTO trace_spans
+          (trace_id, span_id, parent_span_id, task_id, name, started_at, ended_at, status, attributes)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      )
+      .run(
+        span.traceId,
+        span.spanId,
+        span.parentSpanId ?? null,
+        span.taskId,
+        span.name,
+        span.startedAt,
+        span.status,
+        JSON.stringify(span.attributes),
+      );
+    return span;
+  }
+
+  async endSpan(
+    spanId: string,
+    status: Exclude<TraceStatus, "unset">,
+    attributes: Readonly<Record<string, unknown>> = {},
+  ): Promise<TraceSpan> {
+    const result = this.#database
+      .prepare(
+        `UPDATE trace_spans
+         SET ended_at = ?, status = ?,
+             attributes = json_patch(attributes, ?)
+         WHERE span_id = ? AND ended_at IS NULL`,
+      )
+      .run(
+        this.#now().toISOString(),
+        status,
+        JSON.stringify(attributes),
+        spanId,
+      );
+    if (result.changes !== 1) {
+      throw new Error(`Open trace span not found: ${spanId}`);
+    }
+    const row = this.#database
+      .prepare("SELECT * FROM trace_spans WHERE span_id = ?")
+      .get(spanId) as unknown as TraceRow;
+    return this.#toTraceSpan(row);
+  }
+
+  async listSpans(taskId: string): Promise<readonly TraceSpan[]> {
+    const rows = this.#database
+      .prepare(
+        "SELECT * FROM trace_spans WHERE task_id = ? ORDER BY started_at, rowid",
+      )
+      .all(taskId) as unknown as TraceRow[];
+    return rows.map((row) => this.#toTraceSpan(row));
   }
 
   #migrate(): void {
@@ -307,6 +397,23 @@ export class SqliteStore
         ON tasks(idempotency_key) WHERE idempotency_key IS NOT NULL;
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (2, datetime('now'));
+      CREATE TABLE IF NOT EXISTS trace_spans (
+        trace_id TEXT NOT NULL,
+        span_id TEXT PRIMARY KEY,
+        parent_span_id TEXT,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        name TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        status TEXT NOT NULL,
+        attributes TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS trace_spans_task_id
+        ON trace_spans(task_id, started_at);
+      CREATE INDEX IF NOT EXISTS trace_spans_trace_id
+        ON trace_spans(trace_id, started_at);
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (3, datetime('now'));
     `);
   }
 
@@ -337,5 +444,21 @@ export class SqliteStore
         `Idempotency key '${String(input.idempotencyKey)}' is already bound to a different task.`,
       );
     }
+  }
+
+  #toTraceSpan(row: TraceRow): TraceSpan {
+    return {
+      traceId: row.trace_id,
+      spanId: row.span_id,
+      ...(row.parent_span_id === null
+        ? {}
+        : { parentSpanId: row.parent_span_id }),
+      taskId: row.task_id,
+      name: row.name,
+      startedAt: row.started_at,
+      ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
+      status: row.status,
+      attributes: JSON.parse(row.attributes) as Record<string, unknown>,
+    };
   }
 }

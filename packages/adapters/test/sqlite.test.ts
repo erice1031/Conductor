@@ -61,6 +61,19 @@ describe("SqliteStore", () => {
       startedAt: "2026-08-04T00:00:00.000Z",
       completedAt: "2026-08-04T00:00:01.000Z",
     });
+    const root = await store.startSpan({
+      taskId: task.id,
+      name: "conductor.task.execute",
+      attributes: { capability: "planning" },
+    });
+    const child = await store.startSpan({
+      taskId: task.id,
+      name: "conductor.agent.execute",
+      traceId: root.traceId,
+      parentSpanId: root.spanId,
+    });
+    await store.endSpan(child.spanId, "ok", { agentId: "planner" });
+    await store.endSpan(root.spanId, "ok");
     store.close();
 
     const reopened = new SqliteStore(path);
@@ -88,6 +101,11 @@ describe("SqliteStore", () => {
     expect(details?.task.goal).toBe("Persist this task");
     expect(details?.execution?.agentId).toBe("planner");
     expect(details?.audit.map((event) => event.type)).toEqual(["task.created"]);
+    expect(details?.spans).toHaveLength(2);
+    expect(details?.spans[0]?.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(details?.spans[0]?.spanId).toMatch(/^[0-9a-f]{16}$/);
+    expect(details?.spans[1]?.parentSpanId).toBe(details?.spans[0]?.spanId);
+    expect(details?.spans.every((span) => span.status === "ok")).toBe(true);
     await expect(reopened.listTasks(0)).rejects.toThrow(
       "Task history limit must be between 1 and 200",
     );

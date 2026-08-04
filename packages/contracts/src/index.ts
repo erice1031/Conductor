@@ -45,6 +45,36 @@ export interface TaskExecution {
   readonly completedAt: string;
 }
 
+export type TraceStatus = "unset" | "ok" | "error";
+
+export interface TraceSpan {
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId?: string;
+  readonly taskId: TaskId;
+  readonly name: string;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  readonly status: TraceStatus;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
+export interface TraceStore {
+  startSpan(input: {
+    readonly taskId: TaskId;
+    readonly name: string;
+    readonly traceId?: string;
+    readonly parentSpanId?: string;
+    readonly attributes?: Readonly<Record<string, unknown>>;
+  }): Promise<TraceSpan>;
+  endSpan(
+    spanId: string,
+    status: Exclude<TraceStatus, "unset">,
+    attributes?: Readonly<Record<string, unknown>>,
+  ): Promise<TraceSpan>;
+  listSpans(taskId: TaskId): Promise<readonly TraceSpan[]>;
+}
+
 export interface ModelUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -125,6 +155,7 @@ export interface TaskDetails {
   readonly task: Task;
   readonly execution?: TaskExecution;
   readonly audit: readonly AuditEvent[];
+  readonly spans: readonly TraceSpan[];
 }
 
 export interface TaskQueryStore {

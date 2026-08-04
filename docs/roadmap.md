@@ -26,7 +26,7 @@ Exit criterion: the local demonstration passes the full validation suite.
 - [x] Add provider timeouts and bounded retries.
 - [x] Add durable operator cancellation requests and atomic state transitions.
 - [x] Add durable idempotency keys and successful-execution replay.
-- [ ] Add OpenTelemetry-compatible tracing.
+- [x] Add durable OpenTelemetry-compatible tracing contracts and spans.
 
 Exit criterion: an operator can submit a planning task, approve it when needed,
 and inspect a durable, attributable result after restart.

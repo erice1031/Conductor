@@ -146,6 +146,12 @@ Every execution will emit a trace containing:
 
 Sensitive content is redacted before emission. Logs are not memory.
 
+The local trace store persists W3C-sized trace and span identifiers, parent
+relationships, timestamps, status, and structured attributes. Core orchestration
+emits root execution spans with child routing, authorization, and agent spans.
+The contract remains independent of an SDK; a future OTLP adapter can translate
+these records into OpenTelemetry data without changing task logic.
+
 Operators can query recent tasks and retrieve a task with its execution and
 ordered audit trail through a provider-independent read contract. This view is
 read-only and uses transactional task state rather than memory or log files.

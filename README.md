@@ -104,7 +104,8 @@ npm run conductor -- show <task-id>
 
 `tasks` returns the newest tasks first and accepts a limit from 1 through 200.
 `show` returns the task, its saved execution when present, and ordered audit
-events. Both commands are read-only.
+events. It also displays the durable trace ID and task, routing, authorization,
+and agent spans. Both commands are read-only.
 
 ```bash
 npm run conductor -- cancel <task-id>
@@ -148,8 +149,9 @@ review keys from the supplied key.
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable
 audit events and results, operator task-history inspection, exact-action
-interactive approvals, and a subscription-authenticated Codex CLI planning
-adapter. No autonomous write tool execution is enabled.
+interactive approvals, durable OpenTelemetry-compatible spans, and a
+subscription-authenticated Codex CLI planning adapter. No autonomous write tool
+execution is enabled.
 
 ## Security
 
