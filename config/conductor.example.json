@@ -1,6 +1,7 @@
 {
   "version": 1,
   "databasePath": "./brain/conductor.sqlite",
+  "workspaceRoot": "./workspaces",
   "codex": {
     "command": "codex",
     "sandbox": "read-only",
@@ -12,6 +13,11 @@
       {
         "capability": "planning",
         "agentId": "planner",
+        "priority": 100
+      },
+      {
+        "capability": "coding",
+        "agentId": "builder-codex",
         "priority": 100
       }
     ]

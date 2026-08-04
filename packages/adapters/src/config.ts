@@ -4,6 +4,7 @@ import { z } from "zod";
 const configurationSchema = z.object({
   version: z.literal(1),
   databasePath: z.string().min(1).default("./brain/conductor.sqlite"),
+  workspaceRoot: z.string().min(1).default("./workspaces"),
   codex: z
     .object({
       command: z.string().min(1).default("codex"),

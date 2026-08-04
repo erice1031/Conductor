@@ -9,6 +9,9 @@ import type {
 
 export interface CodexCliAgentOptions {
   readonly command?: string;
+  readonly descriptor?: AgentDescriptor;
+  readonly instructions?: string;
+  readonly resolveCwd?: (task: Task) => Promise<string> | string;
   readonly cwd: string;
   readonly model?: string;
   readonly sandbox: "read-only" | "workspace-write";
@@ -31,28 +34,33 @@ interface CodexEvent {
 }
 
 export class CodexCliPlanningAgent implements Agent {
-  readonly descriptor: AgentDescriptor = {
-    id: "planner",
-    name: "Codex CLI planning agent",
-    capabilities: ["planning"],
-    providerId: "codex-cli",
-  };
+  readonly descriptor: AgentDescriptor;
   readonly #options: CodexCliAgentOptions;
 
   constructor(options: CodexCliAgentOptions) {
     this.#options = options;
+    this.descriptor = options.descriptor ?? {
+      id: "planner",
+      name: "Codex CLI planning agent",
+      capabilities: ["planning"],
+      providerId: "codex-cli",
+    };
   }
 
   async execute(task: Task): Promise<ModelResult> {
+    const cwd = await (this.#options.resolveCwd?.(task) ?? this.#options.cwd);
     const prompt = [
-      "You are Conductor's planning specialist.",
-      "Produce a concise, actionable plan for the goal below.",
-      "State assumptions, risks, dependencies, verification, and approval points.",
-      "Do not modify files or claim to have performed actions.",
+      this.#options.instructions ??
+        [
+          "You are Conductor's planning specialist.",
+          "Produce a concise, actionable plan for the goal below.",
+          "State assumptions, risks, dependencies, verification, and approval points.",
+          "Do not modify files or claim to have performed actions.",
+        ].join("\n"),
       "",
       `Goal: ${task.goal}`,
     ].join("\n");
-    const events = await this.#run(prompt);
+    const events = await this.#run(prompt, cwd);
     const output = [...events]
       .reverse()
       .find(
@@ -77,7 +85,7 @@ export class CodexCliPlanningAgent implements Agent {
     };
   }
 
-  async #run(prompt: string): Promise<readonly CodexEvent[]> {
+  async #run(prompt: string, cwd: string): Promise<readonly CodexEvent[]> {
     const arguments_ = [
       "exec",
       "--json",
@@ -85,7 +93,7 @@ export class CodexCliPlanningAgent implements Agent {
       "--sandbox",
       this.#options.sandbox,
       "--cd",
-      this.#options.cwd,
+      cwd,
     ];
     if (this.#options.model !== undefined) {
       arguments_.push("--model", this.#options.model);
@@ -94,7 +102,7 @@ export class CodexCliPlanningAgent implements Agent {
 
     return await new Promise((resolve, reject) => {
       const child = spawn(this.#options.command ?? "codex", arguments_, {
-        cwd: this.#options.cwd,
+        cwd,
         env: process.env,
         stdio: ["pipe", "pipe", "pipe"],
       });

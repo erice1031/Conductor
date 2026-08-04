@@ -66,6 +66,30 @@ describe("Conductor", () => {
     expect(approval.request).toHaveBeenCalledOnce();
   });
 
+  it("does not invoke an agent when approval is denied", async () => {
+    const execute = vi.fn(async () => ({ changed: true }));
+    const guardedAgent: Agent = { ...agent, execute };
+    const tasks = new InMemoryTaskStore();
+    const conductor = new Conductor({
+      agents: [guardedAgent],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "planning", agentId: "planner", priority: 100 },
+      ]),
+      tasks,
+    });
+    const task = await conductor.createTask({
+      goal: "Change files",
+      capability: "planning",
+      risk: "high",
+    });
+
+    await expect(conductor.execute(task.id)).rejects.toThrow("not approved");
+
+    expect(execute).not.toHaveBeenCalled();
+    expect((await tasks.get(task.id))?.status).toBe("cancelled");
+  });
+
   it("rejects an empty goal", () => {
     const conductor = new Conductor({
       agents: [agent],

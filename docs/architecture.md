@@ -99,6 +99,11 @@ or equivalent isolated checkouts. Tool adapters receive allowlisted capabilities
 rather than unrestricted host access. Network and filesystem boundaries will be
 explicit.
 
+The initial builder creates a detached Git worktree only after approval. Codex
+receives `workspace-write` for that worktree, not the primary checkout.
+Completed changes remain uncommitted for inspection, and cleanup refuses to
+remove a modified worktree.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, and deletion

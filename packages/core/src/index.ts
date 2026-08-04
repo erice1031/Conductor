@@ -104,15 +104,22 @@ export class Conductor {
     }
 
     await this.#tasks.updateStatus(task.id, "awaiting_approval");
-    const decision = await this.#approvals.request({
+    const effects = Array.isArray(task.metadata.effects)
+      ? task.metadata.effects.filter(
+          (effect): effect is string => typeof effect === "string",
+        )
+      : ["agent_execution"];
+    const request = {
       taskId: task.id,
       risk: task.risk,
-      summary: `${route.agentId} will execute: ${task.goal}`,
-    });
+      summary: `${route.agentId} will execute '${task.goal}'. Effects: ${effects.join(", ")}.`,
+    } as const;
+    const decision = await this.#approvals.request(request);
     await this.#record(task.id, "approval.decided", {
       approved: decision.approved,
       decidedBy: decision.decidedBy,
       reason: decision.reason ?? null,
+      summary: request.summary,
     });
 
     if (!decision.approved) {

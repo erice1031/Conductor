@@ -49,6 +49,22 @@ in `brain/conductor.sqlite`.
 Run `codex login status` to verify authentication. Set `CONDUCTOR_LOCAL_DEMO=1`
 only when an offline smoke test is needed.
 
+Planning is read-only:
+
+```bash
+npm run dev -- "Plan a durable job queue"
+```
+
+Builder tasks require interactive approval, then receive workspace-write only
+inside a detached worktree:
+
+```bash
+npm run dev -- --build "Add a health-check command"
+```
+
+Builder output remains uncommitted for inspection. Conductor does not push,
+merge, deploy, or force-delete a modified worktree.
+
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable
