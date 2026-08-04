@@ -1,0 +1,60 @@
+export const dashboardHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Conductor Mission Control</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <div><span class="eyebrow">CONDUCTOR</span><h1>Mission Control</h1></div>
+    <div class="actions"><span id="connection">Locked</span><button id="authenticate">Authenticate</button><button id="refresh">Refresh</button></div>
+  </header>
+  <main>
+    <section class="summary" aria-label="Queue summary">
+      <article><strong id="active-count">—</strong><span>Active tasks</span></article>
+      <article><strong id="approval-count">—</strong><span>Awaiting approval</span></article>
+      <article><strong id="workflow-count">—</strong><span>Workflows</span></article>
+      <article><strong id="failure-count">—</strong><span>Failed tasks</span></article>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><span class="eyebrow">OPERATIONS</span><h2>Recent tasks</h2></div><span id="updated"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Status</th><th>Capability</th><th>Goal</th><th>Updated</th></tr></thead><tbody id="tasks"><tr><td colspan="4" class="empty">Authenticate to load operational state.</td></tr></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><span class="eyebrow">ORCHESTRATION</span><h2>Recent workflows</h2></div></div>
+      <div id="workflows" class="workflow-grid"><p class="empty">No workflow data loaded.</p></div>
+    </section>
+  </main>
+  <dialog id="auth-dialog">
+    <form id="auth-form">
+      <span class="eyebrow">AUTHENTICATION</span>
+      <h2>Unlock operational data</h2>
+      <p class="empty">Enter the value of <code>CONDUCTOR_CONTROL_TOKEN</code>. It remains in this browser tab only.</p>
+      <label for="token">Control token</label>
+      <input id="token" name="token" type="password" minlength="32" autocomplete="off" required>
+      <div class="dialog-actions"><button type="button" id="auth-cancel">Cancel</button><button type="submit">Connect</button></div>
+    </form>
+  </dialog>
+  <dialog id="details"><button id="detail-close" class="close" aria-label="Close">×</button><div id="detail-content"></div></dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>`;
+
+export const dashboardCss = `
+:root{color-scheme:dark;--bg:#0a0f14;--panel:#111a22;--line:#253441;--text:#ecf4f8;--muted:#8ea4b2;--cyan:#59d9e8;--amber:#f0b35a;--red:#f17373;--green:#65d6a6;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#123041 0,transparent 34rem),var(--bg);color:var(--text);min-height:100vh}header{display:flex;justify-content:space-between;align-items:center;padding:2rem clamp(1rem,5vw,5rem);border-bottom:1px solid var(--line)}h1,h2{margin:.25rem 0;font-weight:620;letter-spacing:-.03em}h1{font-size:clamp(2rem,5vw,4rem)}h2{font-size:1.35rem}.eyebrow{font:700 .68rem ui-monospace,monospace;letter-spacing:.22em;color:var(--cyan)}.actions{display:flex;align-items:center;gap:.75rem;color:var(--muted)}button{border:1px solid var(--line);background:#17242e;color:var(--text);padding:.65rem .9rem;border-radius:.4rem;cursor:pointer}button:hover{border-color:var(--cyan)}main{width:min(1400px,92vw);margin:2rem auto 5rem}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1rem}.summary article,.panel{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:.6rem}.summary article{padding:1.25rem;display:flex;flex-direction:column}.summary strong{font:600 2rem ui-monospace,monospace;color:var(--cyan)}.summary span,.empty,#updated{color:var(--muted)}.panel{margin-top:1rem;overflow:hidden}.panel-heading{display:flex;justify-content:space-between;align-items:end;padding:1.25rem 1.4rem;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.9rem 1.4rem;border-bottom:1px solid #1c2a35}th{color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.1em}tbody tr[data-id]{cursor:pointer}tbody tr[data-id]:hover{background:#17232d}.status{font:700 .7rem ui-monospace,monospace;text-transform:uppercase}.status.succeeded{color:var(--green)}.status.failed,.status.cancelled{color:var(--red)}.status.running,.status.ready{color:var(--cyan)}.status.awaiting_approval{color:var(--amber)}.workflow-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem;padding:1.25rem}.workflow{border:1px solid var(--line);padding:1rem;border-radius:.4rem}.workflow h3{margin:.3rem 0}.steps{display:flex;gap:.3rem;margin-top:1rem}.step{height:.35rem;flex:1;background:#33424d;border-radius:1rem}.step.succeeded{background:var(--green)}.step.running,.step.ready{background:var(--cyan)}.step.failed{background:var(--red)}dialog{width:min(720px,92vw);max-height:85vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:.6rem;padding:1.5rem}dialog::backdrop{background:#000a}.close{float:right;font-size:1.3rem}label{display:block;margin:1.25rem 0 .4rem;color:var(--muted)}input{width:100%;padding:.75rem;background:#081016;color:var(--text);border:1px solid var(--line);border-radius:.35rem}.dialog-actions{display:flex;justify-content:flex-end;gap:.6rem;margin-top:1rem}.detail-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:.75rem}.metric{padding:.8rem;background:#0b1319;border:1px solid var(--line)}pre{white-space:pre-wrap;color:#bcd0da}@media(max-width:700px){header{align-items:flex-start;gap:1rem;flex-direction:column}.summary{grid-template-columns:repeat(2,1fr)}th:nth-child(2),td:nth-child(2),th:nth-child(4),td:nth-child(4){display:none}}
+`;
+
+export const dashboardJs = `
+const state={token:sessionStorage.getItem("conductor-token")||""};
+const el=(id)=>document.getElementById(id);
+const escapeHtml=(value)=>String(value??"").replace(/[&<>"']/g,(char)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
+async function api(path){const response=await fetch(path,{headers:{Authorization:"Bearer "+state.token}});if(response.status===401)throw new Error("Authentication required.");if(!response.ok)throw new Error((await response.json()).error||"Request failed.");return response.json()}
+function authenticate(){el("auth-dialog").showModal();el("token").focus()}
+async function refresh(){try{const [tasks,workflows]=await Promise.all([api("/api/tasks?limit=50"),api("/api/workflows?limit=20")]);render(tasks,workflows);el("connection").textContent="Connected";el("updated").textContent="Updated "+new Date().toLocaleTimeString()}catch(error){el("connection").textContent=error.message;if(!state.token)authenticate()}}
+function render(tasks,workflows){const active=["pending","planning","awaiting_approval","running","cancellation_requested"];el("active-count").textContent=tasks.filter(t=>active.includes(t.status)).length;el("approval-count").textContent=tasks.filter(t=>t.status==="awaiting_approval").length;el("failure-count").textContent=tasks.filter(t=>t.status==="failed").length;el("workflow-count").textContent=workflows.length;el("tasks").innerHTML=tasks.length?tasks.map(t=>\`<tr data-id="\${escapeHtml(t.id)}"><td><span class="status \${escapeHtml(t.status)}">\${escapeHtml(t.status)}</span></td><td>\${escapeHtml(t.capability)}</td><td>\${escapeHtml(t.goal)}</td><td>\${escapeHtml(new Date(t.updatedAt).toLocaleString())}</td></tr>\`).join(""):'<tr><td colspan="4" class="empty">No tasks recorded.</td></tr>';document.querySelectorAll("tr[data-id]").forEach(row=>row.addEventListener("click",()=>showTask(row.dataset.id)));el("workflows").innerHTML=workflows.length?workflows.map(w=>\`<article class="workflow"><span class="status \${escapeHtml(w.status)}">\${escapeHtml(w.status)}</span><h3>\${escapeHtml(w.name)}</h3><small>\${escapeHtml(w.id)}</small><div class="steps">\${w.steps.map(s=>\`<span title="\${escapeHtml(s.key+": "+s.status)}" class="step \${escapeHtml(s.status)}"></span>\`).join("")}</div></article>\`).join(""):'<p class="empty">No workflows recorded.</p>'}
+async function showTask(id){try{const d=await api("/api/tasks/"+encodeURIComponent(id));const m=d.metrics||{};el("detail-content").innerHTML=\`<span class="eyebrow">TASK DETAIL</span><h2>\${escapeHtml(d.task.goal)}</h2><p><span class="status \${escapeHtml(d.task.status)}">\${escapeHtml(d.task.status)}</span> · \${escapeHtml(d.task.capability)} · \${escapeHtml(d.task.id)}</p><div class="detail-grid"><div class="metric">Agent<br><strong>\${escapeHtml(d.execution?.agentId||"—")}</strong></div><div class="metric">Latency<br><strong>\${escapeHtml(m.latencyMs??"—")} ms</strong></div><div class="metric">Tokens<br><strong>\${escapeHtml(m.usage?.totalTokens??"—")}</strong></div><div class="metric">Cost<br><strong>\${escapeHtml(m.estimatedCostUsd??m.costStatus??"—")}</strong></div><div class="metric">Trace spans<br><strong>\${d.spans.length}</strong></div><div class="metric">Budget scopes<br><strong>\${d.budgetCharges.length}</strong></div></div><h3>Audit</h3><pre>\${escapeHtml(d.audit.map(e=>e.occurredAt+"  "+e.type).join("\\n")||"No events.")}</pre>\`;el("details").showModal()}catch(error){el("connection").textContent=error.message}}
+el("authenticate").addEventListener("click",authenticate);el("refresh").addEventListener("click",refresh);el("auth-cancel").addEventListener("click",()=>el("auth-dialog").close());el("auth-form").addEventListener("submit",(event)=>{event.preventDefault();state.token=el("token").value;sessionStorage.setItem("conductor-token",state.token);el("token").value="";el("auth-dialog").close();refresh()});el("detail-close").addEventListener("click",()=>el("details").close());if(state.token)refresh();
+`;

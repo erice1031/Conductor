@@ -1,0 +1,87 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { SqliteStore } from "../../../packages/adapters/src/sqlite.js";
+import { MissionControlServer } from "../src/server.js";
+
+const token = "test-control-token-with-at-least-32-bytes";
+let active:
+  | { readonly server: MissionControlServer; readonly store: SqliteStore }
+  | undefined;
+
+afterEach(async () => {
+  await active?.server.close();
+  active?.store.close();
+  active = undefined;
+});
+
+describe("MissionControlServer", () => {
+  it("serves a data-free shell and protects every operational endpoint", async () => {
+    const store = new SqliteStore(":memory:");
+    const task = (
+      await store.create({ goal: "Inspect operations", capability: "planning" })
+    ).task;
+    await store.createWorkflow({
+      name: "inspection",
+      steps: [{ key: "inspect", taskId: task.id }],
+    });
+    const server = new MissionControlServer({ port: 0, token, store });
+    active = { server, store };
+    const address = await server.start();
+    const base = `http://${address.host}:${address.port}`;
+
+    const shell = await fetch(base);
+    expect(shell.status).toBe(200);
+    expect(await shell.text()).toContain("Mission Control");
+    expect(shell.headers.get("content-security-policy")).toContain(
+      "default-src 'self'",
+    );
+
+    const unauthorized = await fetch(`${base}/api/tasks`);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("www-authenticate")).toContain("Bearer");
+    expect(
+      await fetch(`${base}/api/tasks`, {
+        headers: { Authorization: "Bearer wrong-token" },
+      }),
+    ).toHaveProperty("status", 401);
+
+    const headers = { Authorization: `Bearer ${token}` };
+    const tasks = await fetch(`${base}/api/tasks?limit=10`, { headers });
+    expect(tasks.status).toBe(200);
+    expect((await tasks.json()) as unknown).toEqual([
+      expect.objectContaining({ id: task.id, goal: "Inspect operations" }),
+    ]);
+    const details = await fetch(`${base}/api/tasks/${task.id}`, { headers });
+    expect(details.status).toBe(200);
+    expect((await details.json()) as { budgetCharges: unknown[] }).toEqual(
+      expect.objectContaining({ budgetCharges: [] }),
+    );
+    const workflows = await fetch(`${base}/api/workflows`, { headers });
+    expect(workflows.status).toBe(200);
+    expect((await workflows.json()) as unknown[]).toHaveLength(1);
+  });
+
+  it("rejects weak tokens, invalid limits, writes, and missing resources", async () => {
+    const store = new SqliteStore(":memory:");
+    expect(() => new MissionControlServer({ token: "short", store })).toThrow(
+      "at least 32 bytes",
+    );
+    expect(
+      () => new MissionControlServer({ host: "0.0.0.0", token, store }),
+    ).toThrow("must bind to a loopback host");
+    const server = new MissionControlServer({ port: 0, token, store });
+    active = { server, store };
+    const address = await server.start();
+    const base = `http://${address.host}:${address.port}`;
+    const headers = { Authorization: `Bearer ${token}` };
+
+    expect(
+      await fetch(`${base}/api/tasks?limit=201`, { headers }),
+    ).toHaveProperty("status", 400);
+    expect(
+      await fetch(`${base}/api/tasks/missing`, { headers }),
+    ).toHaveProperty("status", 404);
+    expect(
+      await fetch(`${base}/api/tasks`, { method: "POST", headers }),
+    ).toHaveProperty("status", 405);
+  });
+});

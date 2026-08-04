@@ -538,6 +538,18 @@ export class SqliteStore
     };
   }
 
+  async listWorkflows(limit: number): Promise<readonly WorkflowGraph[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Workflow history limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare("SELECT id FROM workflows ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as unknown as { id: string }[];
+    return await Promise.all(
+      rows.map(async (row) => (await this.getWorkflow(row.id))!),
+    );
+  }
+
   async scheduleReadySteps(
     workflowId: string,
     limit = 20,

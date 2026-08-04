@@ -21,6 +21,12 @@ const configurationSchema = z.object({
   memoryPath: z.string().min(1).default("./brain/memory.sqlite"),
   workspaceRoot: z.string().min(1).default("./workspaces"),
   artifactRoot: z.string().min(1).default("./brain/artifacts"),
+  control: z
+    .object({
+      host: z.string().min(1).default("127.0.0.1"),
+      port: z.number().int().min(1).max(65_535).default(4310),
+    })
+    .default({ host: "127.0.0.1", port: 4310 }),
   codex: z
     .object({
       command: z.string().min(1).default("codex"),

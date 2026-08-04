@@ -4,6 +4,7 @@
     { "path": "./packages/contracts" },
     { "path": "./packages/core" },
     { "path": "./packages/adapters" },
-    { "path": "./apps/cli" }
+    { "path": "./apps/cli" },
+    { "path": "./apps/control" }
   ]
 }

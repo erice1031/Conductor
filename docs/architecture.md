@@ -175,6 +175,21 @@ Subscription-authenticated CLIs report tokens and elapsed time after a call, so
 those limits are consumption ceilings for future calls rather than guaranteed
 per-call hard stops. Scope totals currently have lifetime duration.
 
+## Mission Control
+
+The first Mission Control slice is a separate local application backed by the
+same SQLite query contracts as the CLI. It exposes authenticated read-only JSON
+routes for health, recent tasks, task details, recent workflows, and workflow
+details. The HTML, CSS, and JavaScript shell is public but contains no
+operational state. Browser requests attach a bearer token held in per-tab
+`sessionStorage`.
+
+The server requires a token of at least 32 bytes from `CONDUCTOR_CONTROL_TOKEN`,
+hashes both presented and configured values before a constant-time comparison,
+sends restrictive CSP and anti-framing headers, rejects non-GET methods,
+disables caching, and refuses non-loopback bind addresses. This boundary is
+intentionally single-operator and local-only.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

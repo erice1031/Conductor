@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "memory:eval": "tsx scripts/evaluate-memory.ts",
     "memory:eval:live": "tsx scripts/evaluate-memory-live.ts",
+    "mission-control": "tsx apps/control/src/index.ts",
     "policy:check": "node scripts/check-execpolicy.mjs",
     "start": "node apps/cli/dist/index.js",
     "test": "vitest run",

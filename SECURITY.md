@@ -13,6 +13,17 @@ Conductor is pre-release software and must not yet control production systems.
 - Use narrowly scoped, revocable credentials for every provider and tool.
 - Codex CLI authentication remains under `$CODEX_HOME`. Treat `auth.json` like a
   password; never copy it into this repository or expose it to worker output.
+- Mission Control reads its bearer token only from `CONDUCTOR_CONTROL_TOKEN`.
+  Use a newly generated value of at least 32 bytes, never add it to
+  configuration, and close the dashboard tab to clear its per-session browser
+  copy.
+
+## Mission Control boundary
+
+Mission Control currently refuses non-loopback bind addresses and supports only
+read operations. Do not weaken that restriction to expose its bearer token over
+unencrypted HTTP. Remote access requires a later authenticated TLS design with
+explicit proxy trust and multi-user authorization.
 
 ## Action policy
 

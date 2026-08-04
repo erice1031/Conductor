@@ -87,6 +87,7 @@ export interface NewWorkflowGraph {
 export interface WorkflowStore {
   createWorkflow(input: NewWorkflowGraph): Promise<WorkflowGraph>;
   getWorkflow(id: string): Promise<WorkflowGraph | undefined>;
+  listWorkflows(limit: number): Promise<readonly WorkflowGraph[]>;
   scheduleReadySteps(
     workflowId: string,
     limit?: number,

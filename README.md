@@ -245,6 +245,27 @@ subscription-authenticated CLI execution, so one call may cross those limits;
 subsequent calls at that scope are denied. These counters are lifetime totals
 until budget windows and operator reset controls are added.
 
+## Mission Control
+
+Mission Control provides a read-only browser dashboard and JSON API for recent
+tasks, task evidence, and workflows. Generate a temporary token and start the
+loopback-only server:
+
+```bash
+export CONDUCTOR_CONTROL_TOKEN="$(openssl rand -hex 32)"
+npm run mission-control
+```
+
+Then open `http://127.0.0.1:4310`, choose **Authenticate**, and enter the same
+token. The dashboard shows queue counts, workflow progress, task status, traces,
+usage, cost-estimation status, budgets, and audit events. The static shell
+contains no operational data; `/api/*` requires the bearer token. The token is
+kept in browser `sessionStorage`, which is cleared when that browser tab or
+session closes.
+
+This release refuses non-loopback binds and exposes only `GET` routes. Mutation
+controls, remote TLS termination, and multi-user identity are later slices.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

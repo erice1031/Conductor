@@ -76,7 +76,7 @@ and explains every routing and retry decision.
 
 ## Milestone 5 — Mission Control
 
-- Add an authenticated control API and browser UI.
+- [x] Add an authenticated control API and browser UI.
 - Show queues, approvals, traces, costs, artifacts, and agent health.
 - Add pause, cancel, retry, and safe replay controls.
 - Add notifications without granting notification channels execution authority.
