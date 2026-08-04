@@ -8,7 +8,9 @@ import type {
   ExecutionStore,
   NewTask,
   Task,
+  TaskDetails,
   TaskExecution,
+  TaskQueryStore,
   TaskStatus,
   TaskStore,
 } from "@conductor/contracts";
@@ -40,7 +42,9 @@ interface ExecutionRow {
   completed_at: string;
 }
 
-export class SqliteStore implements TaskStore, AuditStore, ExecutionStore {
+export class SqliteStore
+  implements TaskStore, AuditStore, ExecutionStore, TaskQueryStore
+{
   readonly #database: DatabaseSync;
   readonly #now: () => Date;
 
@@ -199,6 +203,27 @@ export class SqliteStore implements TaskStore, AuditStore, ExecutionStore {
       )
       .get(sourceTaskId) as { id: string; status: string } | undefined;
     return row;
+  }
+
+  async listTasks(limit: number): Promise<readonly Task[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Task history limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?")
+      .all(limit) as unknown as TaskRow[];
+    return rows.map((row) => this.#toTask(row));
+  }
+
+  async getTaskDetails(taskId: string): Promise<TaskDetails | undefined> {
+    const task = await this.get(taskId);
+    if (task === undefined) return undefined;
+    const execution = await this.getExecution(taskId);
+    return {
+      task,
+      ...(execution === undefined ? {} : { execution }),
+      audit: await this.list(taskId),
+    };
   }
 
   #migrate(): void {

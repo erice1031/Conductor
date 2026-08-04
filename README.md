@@ -94,6 +94,18 @@ branch inside the worktree while preserving uncommitted changes. Discarding
 force-removes the selected worktree and its uncommitted changes. Both mutations
 require interactive approval and are audited.
 
+Inspect durable task history, including tasks from earlier CLI processes:
+
+```bash
+npm run conductor -- tasks
+npm run conductor -- tasks 50
+npm run conductor -- show <task-id>
+```
+
+`tasks` returns the newest tasks first and accepts a limit from 1 through 200.
+`show` returns the task, its saved execution when present, and ordered audit
+events. Both commands are read-only.
+
 Run the complete build-review workflow from an interactive terminal:
 
 ```bash
@@ -111,9 +123,9 @@ flags remain compatible during the transition.
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable
-audit events and results, exact-action interactive approvals, and a
-subscription-authenticated Codex CLI planning adapter. No autonomous write tool
-execution is enabled.
+audit events and results, operator task-history inspection, exact-action
+interactive approvals, and a subscription-authenticated Codex CLI planning
+adapter. No autonomous write tool execution is enabled.
 
 ## Security
 

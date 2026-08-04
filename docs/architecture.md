@@ -146,6 +146,10 @@ Every execution will emit a trace containing:
 
 Sensitive content is redacted before emission. Logs are not memory.
 
+Operators can query recent tasks and retrieve a task with its execution and
+ordered audit trail through a provider-independent read contract. This view is
+read-only and uses transactional task state rather than memory or log files.
+
 ## Builder command enforcement
 
 The builder runs inside a workspace-write sandbox. Project-scoped Codex rules
@@ -164,7 +168,8 @@ gate. The approval engine remains authoritative for Conductor lifecycle actions.
 The MVP should use PostgreSQL for tasks, workflows, approvals, and audit
 metadata. A local SQLite adapter can support development. Blob artifacts belong
 in object storage or the filesystem behind an artifact contract. Vector or graph
-memory is separate from transactional state.
+memory is separate from transactional state. Query adapters expose bounded
+history and detail reads without coupling operator interfaces to SQLite.
 
 ## Deployment
 

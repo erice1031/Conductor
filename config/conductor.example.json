@@ -44,6 +44,16 @@
         "capability": "workspace_discard",
         "agentId": "workspace-manager",
         "priority": 100
+      },
+      {
+        "capability": "task_list",
+        "agentId": "task-query",
+        "priority": 100
+      },
+      {
+        "capability": "task_show",
+        "agentId": "task-query",
+        "priority": 100
       }
     ]
   },

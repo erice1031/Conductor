@@ -17,6 +17,7 @@ export * from "./codex-cli.js";
 export * from "./config.js";
 export * from "./git-worktree.js";
 export * from "./sqlite.js";
+export * from "./task-query-agent.js";
 export * from "./workspace-agent.js";
 
 export class InMemoryTaskStore implements TaskStore {

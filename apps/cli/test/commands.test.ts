@@ -34,6 +34,27 @@ describe("parseCommand", () => {
       "accept requires a builder task ID and branch name",
     );
   });
+
+  it("parses durable task history commands", () => {
+    expect(parseCommand(["tasks"])).toEqual({
+      kind: "tasks",
+      limit: 20,
+      json: false,
+    });
+    expect(parseCommand(["tasks", "50", "--json"])).toEqual({
+      kind: "tasks",
+      limit: 50,
+      json: true,
+    });
+    expect(parseCommand(["show", "task-1"])).toEqual({
+      kind: "show",
+      taskId: "task-1",
+      json: false,
+    });
+    expect(() => parseCommand(["tasks", "201"])).toThrow(
+      "tasks limit must be an integer between 1 and 200",
+    );
+  });
 });
 
 describe("renderHuman", () => {
@@ -59,5 +80,60 @@ describe("renderHuman", () => {
     );
     expect(rendered).toContain("Task: task-1");
     expect(rendered).toContain("First, validate the inputs.");
+  });
+
+  it("renders durable task lists and details", () => {
+    expect(
+      renderHuman(
+        { kind: "tasks", limit: 20, json: false },
+        {
+          result: {
+            output: [
+              {
+                id: "task-1",
+                status: "completed",
+                capability: "planning",
+                createdAt: "2026-08-04T00:00:00.000Z",
+                goal: "Plan it",
+              },
+            ],
+          },
+        },
+      ),
+    ).toContain("task-1  completed  planning");
+
+    const details = renderHuman(
+      { kind: "show", taskId: "task-1", json: false },
+      {
+        result: {
+          output: {
+            task: {
+              id: "task-1",
+              status: "completed",
+              capability: "planning",
+              risk: "low",
+              createdAt: "2026-08-04T00:00:00.000Z",
+              goal: "Plan it",
+            },
+            execution: {
+              agentId: "planner",
+              output: "Done",
+              startedAt: "2026-08-04T00:00:00.000Z",
+              completedAt: "2026-08-04T00:00:01.000Z",
+            },
+            audit: [
+              {
+                occurredAt: "2026-08-04T00:00:00.000Z",
+                type: "task.created",
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(details).toContain("Agent: planner");
+    expect(details).toContain("Result:\nDone");
+    expect(details).toContain("2026-08-04T00:00:00.000Z  task.created");
+    expect(details).toContain("task.created");
   });
 });

@@ -33,6 +33,58 @@ export function renderHuman(command: CliCommand, value: unknown): string {
       })
       .join("\n");
   }
+  if (command.kind === "tasks") {
+    const items = Array.isArray(result.output) ? result.output : [];
+    if (items.length === 0) return "No tasks recorded.";
+    return items
+      .map((item) => {
+        const task = asRecord(item);
+        return [
+          stringValue(task.id),
+          stringValue(task.status),
+          stringValue(task.capability),
+          stringValue(task.createdAt),
+          `  ${stringValue(task.goal)}`,
+        ].join("  ");
+      })
+      .join("\n");
+  }
+  if (command.kind === "show") {
+    const details = asRecord(result.output);
+    const task = asRecord(details.task);
+    const execution = asRecord(details.execution);
+    const audit = Array.isArray(details.audit) ? details.audit : [];
+    const lines = [
+      `Task: ${stringValue(task.id)}`,
+      `Status: ${stringValue(task.status)}`,
+      `Capability: ${stringValue(task.capability)}`,
+      `Risk: ${stringValue(task.risk)}`,
+      `Created: ${stringValue(task.createdAt)}`,
+      `Goal: ${stringValue(task.goal)}`,
+    ];
+    if (Object.keys(execution).length > 0) {
+      lines.push(
+        `Agent: ${stringValue(execution.agentId)}`,
+        `Started: ${stringValue(execution.startedAt)}`,
+        `Completed: ${stringValue(execution.completedAt)}`,
+        "",
+        "Result:",
+        outputText(execution.output),
+      );
+    }
+    lines.push("", "Audit:");
+    if (audit.length === 0) {
+      lines.push("  No audit events.");
+    } else {
+      lines.push(
+        ...audit.map((item) => {
+          const event = asRecord(item);
+          return `  ${stringValue(event.occurredAt)}  ${stringValue(event.type)}`;
+        }),
+      );
+    }
+    return lines.join("\n");
+  }
   if (command.kind === "inspect") {
     const output = asRecord(result.output);
     return [

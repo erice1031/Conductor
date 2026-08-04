@@ -4,6 +4,7 @@ import {
   CodexCliPlanningAgent,
   GitWorktreeWorkspaceProvider,
   SqliteStore,
+  TaskQueryAgent,
   WorkspaceLifecycleAgent,
   loadConfiguration,
 } from "@conductor/adapters";
@@ -35,12 +36,15 @@ export async function runCommand(
   const workflowMode = parsed.kind === "run";
   const reviewMode = parsed.kind === "review";
   const listMode = parsed.kind === "workspaces";
+  const tasksMode = parsed.kind === "tasks";
+  const showMode = parsed.kind === "show";
   const inspectMode = parsed.kind === "inspect";
   const acceptMode = parsed.kind === "accept";
   const discardMode = parsed.kind === "discard";
   const sourceTaskId = reviewMode ? parsed.taskId : undefined;
   const workspaceTaskId =
     inspectMode || acceptMode || discardMode ? parsed.taskId : undefined;
+  const queryTaskId = showMode ? parsed.taskId : undefined;
   const branch = acceptMode ? parsed.branch : undefined;
   const store = new SqliteStore(configuration.databasePath);
   const worktrees = new GitWorktreeWorkspaceProvider(
@@ -112,8 +116,9 @@ export async function runCommand(
     worktrees,
     async (taskId) => await store.getLatestReview(taskId),
   );
+  const taskQuery = new TaskQueryAgent(store);
   const conductor = new Conductor({
-    agents: [planner, builder, reviewer, workspaceManager],
+    agents: [planner, builder, reviewer, workspaceManager, taskQuery],
     approvals: new InteractiveApprovalProvider(),
     router: new DeterministicTaskRouter(configuration.routing.rules),
     tasks: store,
@@ -131,26 +136,34 @@ export async function runCommand(
     ? `Review builder task ${String(sourceTaskId)}${suppliedGoal.length > 0 ? ` with focus: ${suppliedGoal}` : ""}`
     : listMode
       ? "List managed builder workspaces"
-      : inspectMode
-        ? `Inspect builder workspace ${String(workspaceTaskId)}`
-        : acceptMode
-          ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
-          : discardMode
-            ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
-            : suppliedGoal || "Plan the Conductor MVP";
+      : tasksMode
+        ? `List the ${parsed.limit} most recent tasks`
+        : showMode
+          ? `Show durable details for task ${String(queryTaskId)}`
+          : inspectMode
+            ? `Inspect builder workspace ${String(workspaceTaskId)}`
+            : acceptMode
+              ? `Accept builder workspace ${String(workspaceTaskId)} as branch ${String(branch)}`
+              : discardMode
+                ? `Permanently discard builder workspace ${String(workspaceTaskId)}`
+                : suppliedGoal || "Plan the Conductor MVP";
   const capability = buildMode
     ? "coding"
     : reviewMode
       ? "code_review"
       : listMode
         ? "workspace_list"
-        : inspectMode
-          ? "workspace_inspect"
-          : acceptMode
-            ? "workspace_accept"
-            : discardMode
-              ? "workspace_discard"
-              : "planning";
+        : tasksMode
+          ? "task_list"
+          : showMode
+            ? "task_show"
+            : inspectMode
+              ? "workspace_inspect"
+              : acceptMode
+                ? "workspace_accept"
+                : discardMode
+                  ? "workspace_discard"
+                  : "planning";
   let response: Readonly<Record<string, unknown>>;
   if (workflowMode) {
     const workflow = await new EngineeringWorkflow(conductor).run(suppliedGoal);
@@ -185,21 +198,31 @@ export async function runCommand(
                 sourceTaskId: workspaceTaskId,
                 effects: ["read_workspace_diff"],
               }
-            : acceptMode
+            : tasksMode
               ? {
-                  sourceTaskId: workspaceTaskId,
-                  branch,
-                  effects: ["create_branch", "attach_worktree_to_branch"],
+                  limit: parsed.limit,
+                  effects: ["read_task_history"],
                 }
-              : discardMode
+              : showMode
                 ? {
-                    sourceTaskId: workspaceTaskId,
-                    effects: [
-                      "force_remove_worktree",
-                      "delete_uncommitted_changes",
-                    ],
+                    targetTaskId: queryTaskId,
+                    effects: ["read_task_details"],
                   }
-                : {},
+                : acceptMode
+                  ? {
+                      sourceTaskId: workspaceTaskId,
+                      branch,
+                      effects: ["create_branch", "attach_worktree_to_branch"],
+                    }
+                  : discardMode
+                    ? {
+                        sourceTaskId: workspaceTaskId,
+                        effects: [
+                          "force_remove_worktree",
+                          "delete_uncommitted_changes",
+                        ],
+                      }
+                    : {},
     });
     const result = await conductor.execute(task.id);
     response = { result, audit: await store.list(task.id) };

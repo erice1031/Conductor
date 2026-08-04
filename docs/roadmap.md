@@ -20,6 +20,7 @@ Exit criterion: the local demonstration passes the full validation suite.
 - [x] Add validated configuration loading.
 - [x] Add SQLite development storage and migrations.
 - [x] Add durable audit events and execution results.
+- [x] Add read-only durable task history and detail inspection.
 - [x] Implement a subscription-authenticated Codex CLI planning adapter.
 - [x] Add interactive approvals bound to exact actions.
 - [x] Add provider timeouts and bounded retries.

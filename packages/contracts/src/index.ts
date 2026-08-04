@@ -108,6 +108,17 @@ export interface ExecutionStore {
   getExecution(taskId: TaskId): Promise<TaskExecution | undefined>;
 }
 
+export interface TaskDetails {
+  readonly task: Task;
+  readonly execution?: TaskExecution;
+  readonly audit: readonly AuditEvent[];
+}
+
+export interface TaskQueryStore {
+  listTasks(limit: number): Promise<readonly Task[]>;
+  getTaskDetails(taskId: TaskId): Promise<TaskDetails | undefined>;
+}
+
 export interface ApprovalProvider {
   request(request: ApprovalRequest): Promise<ApprovalDecision>;
 }

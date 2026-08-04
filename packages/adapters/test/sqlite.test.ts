@@ -35,6 +35,16 @@ describe("SqliteStore", () => {
     expect((await reopened.getExecution(task.id))?.output).toEqual({
       plan: ["one"],
     });
+    expect((await reopened.listTasks(10)).map((item) => item.id)).toContain(
+      task.id,
+    );
+    const details = await reopened.getTaskDetails(task.id);
+    expect(details?.task.goal).toBe("Persist this task");
+    expect(details?.execution?.agentId).toBe("planner");
+    expect(details?.audit.map((event) => event.type)).toEqual(["task.created"]);
+    await expect(reopened.listTasks(0)).rejects.toThrow(
+      "Task history limit must be between 1 and 200",
+    );
     reopened.close();
   });
 });

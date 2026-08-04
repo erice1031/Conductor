@@ -10,6 +10,12 @@ export type CliCommand =
       readonly json: boolean;
     }
   | { readonly kind: "workspaces"; readonly json: boolean }
+  | { readonly kind: "tasks"; readonly limit: number; readonly json: boolean }
+  | {
+      readonly kind: "show";
+      readonly taskId: string;
+      readonly json: boolean;
+    }
   | {
       readonly kind: "inspect";
       readonly taskId: string;
@@ -78,6 +84,22 @@ export function parseCommand(arguments_: readonly string[]): CliCommand {
         throw new Error("workspaces accepts no arguments.");
       }
       return { kind: "workspaces", json };
+    case "tasks": {
+      if (values.length > 1) {
+        throw new Error("tasks accepts at most one limit.");
+      }
+      const limit = values.length === 0 ? 20 : Number(values[0]);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+        throw new Error("tasks limit must be an integer between 1 and 200.");
+      }
+      return { kind: "tasks", limit, json };
+    }
+    case "show":
+      return {
+        kind: "show",
+        taskId: requireSingle(values, "show requires one task ID."),
+        json,
+      };
     case "inspect":
       return {
         kind: "inspect",
@@ -123,6 +145,8 @@ Usage:
   conductor run <coding goal>           Build, review, then await your decision
   conductor build <coding goal>         Run only the approved builder
   conductor review <task-id>            Review uncommitted builder changes
+  conductor tasks [limit]               List recent durable tasks
+  conductor show <task-id>              Show task, execution, and audit details
   conductor workspaces                  List managed builder workspaces
   conductor inspect <task-id>           Inspect workspace status
   conductor accept <task-id> <branch>   Attach accepted work to a new branch
