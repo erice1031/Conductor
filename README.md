@@ -89,6 +89,16 @@ branch inside the worktree while preserving uncommitted changes. Discarding
 force-removes the selected worktree and its uncommitted changes. Both mutations
 require interactive approval and are audited.
 
+Run the complete build-review workflow from an interactive terminal:
+
+```bash
+npm run dev -- --workflow "Implement the requested coding change"
+```
+
+It obtains build approval, runs the builder in a new worktree, then starts a
+separate read-only review. It prints the workspace ID and explicit inspect,
+accept, or discard commands without choosing a lifecycle action automatically.
+
 ## Status
 
 Milestone 1 now includes validated configuration, SQLite persistence, durable

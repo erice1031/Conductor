@@ -8,7 +8,7 @@ import {
   loadConfiguration,
 } from "@conductor/adapters";
 import type { Agent } from "@conductor/contracts";
-import { Conductor } from "@conductor/core";
+import { Conductor, EngineeringWorkflow } from "@conductor/core";
 
 const localPlanner: Agent = {
   descriptor: {
@@ -29,6 +29,7 @@ const configuration = await loadConfiguration(configPath);
 const localDemo = process.env.CONDUCTOR_LOCAL_DEMO === "1";
 const command = process.argv[2];
 const buildMode = command === "--build";
+const workflowMode = command === "--workflow";
 const reviewMode = command === "--review";
 const listMode = command === "--workspaces";
 const inspectMode = command === "--inspect";
@@ -52,15 +53,17 @@ if (acceptMode && branch === undefined) {
 }
 const goalArguments = buildMode
   ? process.argv.slice(3)
-  : reviewMode
-    ? process.argv.slice(4)
-    : listMode
-      ? []
-      : inspectMode || discardMode
-        ? process.argv.slice(4)
-        : acceptMode
-          ? process.argv.slice(5)
-          : process.argv.slice(2);
+  : workflowMode
+    ? process.argv.slice(3)
+    : reviewMode
+      ? process.argv.slice(4)
+      : listMode
+        ? []
+        : inspectMode || discardMode
+          ? process.argv.slice(4)
+          : acceptMode
+            ? process.argv.slice(5)
+            : process.argv.slice(2);
 const store = new SqliteStore(configuration.databasePath);
 const worktrees = new GitWorktreeWorkspaceProvider(
   process.cwd(),
@@ -141,6 +144,9 @@ const conductor = new Conductor({
 });
 
 const suppliedGoal = goalArguments.join(" ").trim();
+if (workflowMode && suppliedGoal.length === 0) {
+  throw new Error("Usage: npm run dev -- --workflow <coding goal>");
+}
 const goal = reviewMode
   ? `Review builder task ${String(sourceTaskId)}${suppliedGoal.length > 0 ? ` with focus: ${suppliedGoal}` : ""}`
   : listMode
@@ -165,44 +171,62 @@ const capability = buildMode
           : discardMode
             ? "workspace_discard"
             : "planning";
-const task = await conductor.createTask({
-  goal,
-  capability,
-  risk: buildMode || acceptMode || discardMode ? "high" : "low",
-  metadata: buildMode
-    ? { effects: ["create_detached_worktree", "write_workspace_files"] }
-    : reviewMode
-      ? {
-          sourceTaskId,
-          effects: ["read_builder_worktree", "produce_review"],
-        }
-      : inspectMode
-        ? { sourceTaskId: workspaceTaskId, effects: ["read_workspace_diff"] }
-        : acceptMode
-          ? {
-              sourceTaskId: workspaceTaskId,
-              branch,
-              effects: ["create_branch", "attach_worktree_to_branch"],
-            }
-          : discardMode
+let response: Readonly<Record<string, unknown>>;
+if (workflowMode) {
+  const workflow = await new EngineeringWorkflow(conductor).run(suppliedGoal);
+  response = {
+    workflow,
+    builderAudit: await store.list(workflow.builderTask.id),
+    reviewAudit: await store.list(workflow.reviewTask.id),
+    decision: {
+      status: "awaiting_operator",
+      workspaceId: workflow.builderTask.id,
+      next: [
+        `npm run dev -- --inspect ${workflow.builderTask.id}`,
+        `npm run dev -- --accept ${workflow.builderTask.id} conductor/<branch>`,
+        `npm run dev -- --discard ${workflow.builderTask.id}`,
+      ],
+    },
+  };
+} else {
+  const task = await conductor.createTask({
+    goal,
+    capability,
+    risk: buildMode || acceptMode || discardMode ? "high" : "low",
+    metadata: buildMode
+      ? { effects: ["create_detached_worktree", "write_workspace_files"] }
+      : reviewMode
+        ? {
+            sourceTaskId,
+            effects: ["read_builder_worktree", "produce_review"],
+          }
+        : inspectMode
+          ? { sourceTaskId: workspaceTaskId, effects: ["read_workspace_diff"] }
+          : acceptMode
             ? {
                 sourceTaskId: workspaceTaskId,
-                effects: [
-                  "force_remove_worktree",
-                  "delete_uncommitted_changes",
-                ],
+                branch,
+                effects: ["create_branch", "attach_worktree_to_branch"],
               }
-            : {},
-});
-const result = await conductor.execute(task.id);
-const audit = await store.list(task.id);
+            : discardMode
+              ? {
+                  sourceTaskId: workspaceTaskId,
+                  effects: [
+                    "force_remove_worktree",
+                    "delete_uncommitted_changes",
+                  ],
+                }
+              : {},
+  });
+  const result = await conductor.execute(task.id);
+  response = { result, audit: await store.list(task.id) };
+}
 
 process.stdout.write(
   `${JSON.stringify(
     {
       mode: localDemo ? "local-demo" : "codex-cli",
-      result,
-      audit,
+      ...response,
     },
     null,
     2,

@@ -153,3 +153,46 @@ export class Conductor {
     await this.#audit?.append({ taskId, type, attributes });
   }
 }
+
+export interface EngineeringWorkflowResult {
+  readonly builderTask: Task;
+  readonly builderExecution: TaskExecution;
+  readonly reviewTask: Task;
+  readonly reviewExecution: TaskExecution;
+}
+
+export class EngineeringWorkflow {
+  readonly #conductor: Conductor;
+
+  constructor(conductor: Conductor) {
+    this.#conductor = conductor;
+  }
+
+  async run(goal: string): Promise<EngineeringWorkflowResult> {
+    const builderTask = await this.#conductor.createTask({
+      goal,
+      capability: "coding",
+      risk: "high",
+      metadata: {
+        effects: ["create_detached_worktree", "write_workspace_files"],
+      },
+    });
+    const builderExecution = await this.#conductor.execute(builderTask.id);
+    const reviewTask = await this.#conductor.createTask({
+      goal: `Review builder task ${builderTask.id}`,
+      capability: "code_review",
+      risk: "low",
+      metadata: {
+        sourceTaskId: builderTask.id,
+        effects: ["read_builder_worktree", "produce_review"],
+      },
+    });
+    const reviewExecution = await this.#conductor.execute(reviewTask.id);
+    return {
+      builderTask,
+      builderExecution,
+      reviewTask,
+      reviewExecution,
+    };
+  }
+}

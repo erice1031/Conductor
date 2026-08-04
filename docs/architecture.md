@@ -115,6 +115,16 @@ workspace attaches its detached checkout to a validated new branch; discarding
 force-removes only the explicitly selected worktree. Both are high-risk,
 approval-gated lifecycle tasks.
 
+The initial composite engineering workflow is deliberately sequential:
+
+```text
+approved build -> successful builder -> linked read-only review -> operator decision
+```
+
+Denial or builder failure terminates before review. Review failure preserves the
+builder worktree for diagnosis. Accept and discard remain separate tasks and are
+never invoked automatically.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, and deletion
