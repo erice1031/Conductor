@@ -259,10 +259,10 @@ npm run mission-control
 Then open `http://127.0.0.1:4310`, choose **Authenticate**, and enter the same
 token. The dashboard shows queue counts, workflow progress, task status, traces,
 usage, cost-estimation status, budgets, audit events, tasks awaiting approval,
-registered artifacts, and execution-derived agent health. The static shell
-contains no operational data; `/api/*` requires the bearer token. The token is
-kept in browser `sessionStorage`, which is cleared when that browser tab or
-session closes.
+registered artifacts, execution-derived agent health, and a notification feed
+for durable attention events. The static shell contains no operational data;
+`/api/*` requires the bearer token. The token is kept in browser
+`sessionStorage`, which is cleared when that browser tab or session closes.
 
 Artifact records are registered durably when Conductor creates new review
 evidence. Files created before the registry migration remain on disk but are not
@@ -284,6 +284,12 @@ does not invoke an agent automatically. Replay is available only for successful
 tasks with a durable execution record. It records that the stored result was
 re-presented without invoking an agent, creating a task, or repeating external
 effects. Remote TLS termination and multi-user identity remain later slices.
+
+Notifications are projections of durable audit events such as approval requests,
+task failures, cancellations, budget denials, and completions. The current
+channel is the authenticated in-app feed. Future outbound channels receive a
+typed notification through a delivery-only port; they cannot execute tasks,
+decide approvals, or call Mission Control controls.
 
 ## Security
 

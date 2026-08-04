@@ -80,7 +80,8 @@ and explains every routing and retry decision.
 - [x] Show queues, approvals, traces, costs, artifacts, and agent health.
 - [x] Add exact approval-gated pause, resume, and cancel controls.
 - [x] Add retry and safe replay controls.
-- Add notifications without granting notification channels execution authority.
+- [x] Add notifications without granting notification channels execution
+      authority.
 
 Exit criterion: an operator can understand and control every active workflow
 from one interface.

@@ -127,6 +127,56 @@ describe("SqliteStore", () => {
     reopened.close();
   });
 
+  it("projects durable attention events into bounded notifications", async () => {
+    const store = new SqliteStore(":memory:");
+    const task = (
+      await store.create({
+        goal: "Review a production deployment",
+        capability: "planning",
+        risk: "high",
+      })
+    ).task;
+    await store.append({
+      taskId: task.id,
+      type: "approval.requested",
+      attributes: { summary: "Approval is required." },
+      occurredAt: "2026-08-04T12:00:00.000Z",
+    });
+    await store.append({
+      taskId: task.id,
+      type: "task.failed",
+      attributes: { error: "Provider unavailable." },
+      occurredAt: "2026-08-04T12:01:00.000Z",
+    });
+    await store.append({
+      taskId: task.id,
+      type: "task.routed",
+      attributes: {},
+      occurredAt: "2026-08-04T12:02:00.000Z",
+    });
+
+    expect(await store.listNotifications(10)).toEqual([
+      expect.objectContaining({
+        sourceEventId: expect.any(String),
+        kind: "task_failed",
+        severity: "critical",
+        subject: "Task failed",
+        message: task.goal,
+        taskId: task.id,
+      }),
+      expect.objectContaining({
+        kind: "approval_required",
+        severity: "warning",
+        subject: "Approval required",
+        taskId: task.id,
+      }),
+    ]);
+    await expect(store.listNotifications(201)).rejects.toThrow(
+      "Notification limit must be between 1 and 200",
+    );
+    store.close();
+  });
+
   it("persists acyclic workflow graphs and schedules dependency-ready steps", async () => {
     const path = join(
       mkdtempSync(join(tmpdir(), "conductor-workflow-")),

@@ -272,6 +272,27 @@ export interface AgentHealth {
 export interface MissionControlQueryStore {
   listPendingApprovals(limit: number): Promise<readonly Task[]>;
   listAgentHealth(limit: number): Promise<readonly AgentHealth[]>;
+  listNotifications(limit: number): Promise<readonly Notification[]>;
+}
+
+export type NotificationKind =
+  | "approval_required"
+  | "budget_denied"
+  | "retry_queued"
+  | "task_cancelled"
+  | "task_failed"
+  | "task_succeeded";
+export type NotificationSeverity = "info" | "warning" | "critical";
+
+export interface Notification {
+  readonly id: string;
+  readonly sourceEventId: string;
+  readonly kind: NotificationKind;
+  readonly severity: NotificationSeverity;
+  readonly subject: string;
+  readonly message: string;
+  readonly taskId: TaskId;
+  readonly occurredAt: string;
 }
 
 export type ControlActionType =
@@ -479,7 +500,8 @@ export interface MetricsProvider {
 }
 
 export interface NotificationProvider {
-  notify(subject: string, message: string): Promise<void>;
+  readonly id: string;
+  deliver(notification: Notification): Promise<void>;
 }
 
 export interface WorkspaceProvider {

@@ -222,6 +222,13 @@ Replay is restricted to successful tasks with durable execution evidence. It
 adds an audit event that the stored result was re-presented and never creates a
 task or repeats the underlying effect.
 
+Notifications are deterministic projections of selected durable audit events,
+not a second source of operational state. Mission Control exposes the bounded
+projection through an authenticated read endpoint and renders it as an in-app
+attention feed. The outbound notification port is deliberately delivery-only: a
+channel receives a typed notification and has no task, approval, or control
+capability. External channel adapters and delivery retries are later concerns.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

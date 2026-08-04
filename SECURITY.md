@@ -31,6 +31,11 @@ marker. Confirmation only creates a new pending task with lineage; it does not
 execute the task. Replay is evidence-only: it requires a successful durable
 execution and must never invoke an agent or repeat an external effect.
 
+Notification channels are output-only. They may receive a typed projection of a
+durable audit event, but must not expose task execution, approval decisions, or
+Mission Control action confirmation. Treat inbound messages from any future
+notification integration as untrusted input entering a separate policy gate.
+
 ## Action policy
 
 External communication, deletion, deployment, infrastructure changes, secret

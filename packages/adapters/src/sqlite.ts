@@ -20,6 +20,7 @@ import type {
   ExecutionMetricsStore,
   NewTask,
   MissionControlQueryStore,
+  Notification,
   RegisteredArtifact,
   Task,
   TaskCreation,
@@ -493,6 +494,37 @@ export class SqliteStore
       }
     }
     return [...summaries.values()].slice(0, limit);
+  }
+
+  async listNotifications(limit: number): Promise<readonly Notification[]> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new Error("Notification limit must be between 1 and 200.");
+    }
+    const rows = this.#database
+      .prepare(
+        `SELECT audit_events.id, audit_events.task_id, audit_events.type,
+                audit_events.occurred_at, tasks.goal
+         FROM audit_events
+         JOIN tasks ON tasks.id = audit_events.task_id
+         WHERE audit_events.type IN (
+           'approval.requested',
+           'budget.denied',
+           'task.retry_queued',
+           'task.cancelled',
+           'task.failed',
+           'task.succeeded'
+         )
+         ORDER BY audit_events.occurred_at DESC, audit_events.rowid DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as {
+      id: string;
+      task_id: string;
+      type: string;
+      occurred_at: string;
+      goal: string;
+    }[];
+    return rows.map((row) => toNotification(row));
   }
 
   async registerArtifact(
@@ -1864,6 +1896,73 @@ function toControlAction(row: ControlActionRow): ControlAction {
       ? {}
       : { resultTaskId: row.result_task_id }),
   };
+}
+
+function toNotification(row: {
+  readonly id: string;
+  readonly task_id: string;
+  readonly type: string;
+  readonly occurred_at: string;
+  readonly goal: string;
+}): Notification {
+  const base = {
+    id: row.id,
+    sourceEventId: row.id,
+    taskId: row.task_id,
+    occurredAt: row.occurred_at,
+  } as const;
+  switch (row.type) {
+    case "approval.requested":
+      return {
+        ...base,
+        kind: "approval_required",
+        severity: "warning",
+        subject: "Approval required",
+        message: row.goal,
+      };
+    case "budget.denied":
+      return {
+        ...base,
+        kind: "budget_denied",
+        severity: "critical",
+        subject: "Execution budget denied",
+        message: row.goal,
+      };
+    case "task.retry_queued":
+      return {
+        ...base,
+        kind: "retry_queued",
+        severity: "info",
+        subject: "Safe retry queued",
+        message: row.goal,
+      };
+    case "task.cancelled":
+      return {
+        ...base,
+        kind: "task_cancelled",
+        severity: "warning",
+        subject: "Task cancelled",
+        message: row.goal,
+      };
+    case "task.failed":
+      return {
+        ...base,
+        kind: "task_failed",
+        severity: "critical",
+        subject: "Task failed",
+        message: row.goal,
+      };
+    case "task.succeeded":
+      return {
+        ...base,
+        kind: "task_succeeded",
+        severity: "info",
+        subject: "Task succeeded",
+        message: row.goal,
+      };
+    default:
+      throw new Error(`Unsupported notification event type: ${row.type}`);
+  }
 }
 
 function validateWorkflow(input: NewWorkflowGraph): void {

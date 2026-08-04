@@ -417,6 +417,10 @@ export class Conductor {
       risk: task.risk,
       summary: `${route.agentId} will execute '${task.goal}'. Effects: ${effects.join(", ")}.`,
     } as const;
+    await this.#record(task.id, "approval.requested", {
+      risk: task.risk,
+      summary: request.summary,
+    });
     const decision = await this.#approvals.request(request);
     await this.#record(task.id, "approval.decided", {
       approved: decision.approved,

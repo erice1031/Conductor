@@ -166,6 +166,13 @@ export class MissionControlServer {
           await this.#store.listAgentHealth(limit(url)),
         );
       }
+      if (url.pathname === "/api/notifications") {
+        return json(
+          response,
+          200,
+          await this.#store.listNotifications(limit(url)),
+        );
+      }
       const taskId = routeId(url.pathname, "/api/tasks/");
       if (taskId !== undefined) {
         const details = await this.#store.getTaskDetails(taskId);

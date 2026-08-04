@@ -20,6 +20,11 @@ describe("MissionControlServer", () => {
       await store.create({ goal: "Inspect operations", capability: "planning" })
     ).task;
     await store.updateStatus(task.id, "awaiting_approval");
+    await store.append({
+      taskId: task.id,
+      type: "approval.requested",
+      attributes: { summary: "Inspect operations." },
+    });
     await store.saveMetrics({
       taskId: task.id,
       agentId: "planner",
@@ -97,6 +102,13 @@ describe("MissionControlServer", () => {
         agentId: "planner",
         providerId: "codex-cli",
         status: "degraded",
+      }),
+    ]);
+    const notifications = await fetch(`${base}/api/notifications`, { headers });
+    expect((await notifications.json()) as unknown).toEqual([
+      expect.objectContaining({
+        kind: "approval_required",
+        taskId: task.id,
       }),
     ]);
     const proposalResponse = await fetch(`${base}/api/actions`, {
