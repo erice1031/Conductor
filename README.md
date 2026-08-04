@@ -218,6 +218,11 @@ npm run conductor -- workflow <workflow-id>
 This shows each durable step, task ID, status, and dependency. In-flight lease
 recovery is intentionally deferred to the reconciliation milestone.
 
+Workflow steps also expose their access mode and concurrency key. Compatible
+reads can execute in a bounded parallel wave; writes exclude other access to the
+same resource, and a waiting writer blocks later reads from bypassing it.
+Undeclared access defaults to serialized writes.
+
 ## Security
 
 Read [SECURITY.md](SECURITY.md) before adding provider credentials or tools.

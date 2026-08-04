@@ -14,7 +14,11 @@ import type {
   ExecutionMetrics,
   TaskExecution,
 } from "../../contracts/src/index.js";
-import { Conductor, EngineeringWorkflow } from "../src/index.js";
+import {
+  Conductor,
+  EngineeringWorkflow,
+  WorkflowExecutor,
+} from "../src/index.js";
 
 const agent: Agent = {
   descriptor: {
@@ -513,5 +517,108 @@ describe("EngineeringWorkflow", () => {
       new EngineeringWorkflow(conductor).run("Failing change"),
     ).rejects.toThrow("build failed");
     expect(reviewerExecute).not.toHaveBeenCalled();
+  });
+});
+
+describe("WorkflowExecutor", () => {
+  it("runs compatible reads in parallel and the writer afterward", async () => {
+    const store = new SqliteStore(":memory:");
+    let activeReaders = 0;
+    let maximumReaders = 0;
+    const events: string[] = [];
+    let releaseReads: (() => void) | undefined;
+    const readsReleased = new Promise<void>((resolve) => {
+      releaseReads = resolve;
+    });
+    const reader: Agent = {
+      descriptor: {
+        id: "reader",
+        name: "Reader",
+        capabilities: ["read"],
+        providerId: "test",
+      },
+      execute: async (task) => {
+        activeReaders += 1;
+        maximumReaders = Math.max(maximumReaders, activeReaders);
+        events.push(`start:${task.goal}`);
+        if (activeReaders === 2) releaseReads?.();
+        await readsReleased;
+        events.push(`end:${task.goal}`);
+        activeReaders -= 1;
+        return {};
+      },
+    };
+    const writer: Agent = {
+      descriptor: {
+        id: "writer",
+        name: "Writer",
+        capabilities: ["write"],
+        providerId: "test",
+      },
+      execute: async () => {
+        events.push("start:write");
+        expect(activeReaders).toBe(0);
+        return {};
+      },
+    };
+    const conductor = new Conductor({
+      agents: [reader, writer],
+      approvals: new DenyByDefaultApprovalProvider(),
+      router: new DeterministicTaskRouter([
+        { capability: "read", agentId: "reader", priority: 100 },
+        { capability: "write", agentId: "writer", priority: 100 },
+      ]),
+      tasks: store,
+      executions: store,
+    });
+    const first = await conductor.createTask({
+      goal: "read-one",
+      capability: "read",
+    });
+    const second = await conductor.createTask({
+      goal: "read-two",
+      capability: "read",
+    });
+    const write = await conductor.createTask({
+      goal: "write",
+      capability: "write",
+    });
+    const workflow = await store.createWorkflow({
+      name: "parallel-reads-serialized-write",
+      steps: [
+        {
+          key: "read-one",
+          taskId: first.id,
+          access: "read",
+          concurrencyKey: "repository",
+        },
+        {
+          key: "read-two",
+          taskId: second.id,
+          access: "read",
+          concurrencyKey: "repository",
+        },
+        {
+          key: "write",
+          taskId: write.id,
+          access: "write",
+          concurrencyKey: "repository",
+        },
+      ],
+    });
+
+    const completed = await new WorkflowExecutor(conductor, store, 4).run(
+      workflow.id,
+    );
+
+    expect(completed.status).toBe("succeeded");
+    expect(maximumReaders).toBe(2);
+    expect(events.indexOf("start:write")).toBeGreaterThan(
+      events.indexOf("end:read-one"),
+    );
+    expect(events.indexOf("start:write")).toBeGreaterThan(
+      events.indexOf("end:read-two"),
+    );
+    store.close();
   });
 });

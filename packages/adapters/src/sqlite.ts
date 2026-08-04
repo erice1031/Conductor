@@ -19,6 +19,7 @@ import type {
   TraceSpan,
   TraceStatus,
   TraceStore,
+  WorkflowAccessMode,
   WorkflowGraph,
   WorkflowStatus,
   WorkflowStep,
@@ -99,6 +100,8 @@ interface WorkflowStepRow {
   key: string;
   task_id: string;
   status: WorkflowStepStatus;
+  access_mode: WorkflowAccessMode;
+  concurrency_key: string;
   created_at: string;
   updated_at: string;
 }
@@ -439,8 +442,9 @@ export class SqliteStore
         );
       const insertStep = this.#database.prepare(
         `INSERT INTO workflow_steps
-          (workflow_id, key, task_id, status, created_at, updated_at)
-         VALUES (?, ?, ?, 'pending', ?, ?)`,
+          (workflow_id, key, task_id, status, access_mode, concurrency_key,
+           created_at, updated_at)
+         VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)`,
       );
       const insertDependency = this.#database.prepare(
         `INSERT INTO workflow_dependencies
@@ -448,7 +452,15 @@ export class SqliteStore
          VALUES (?, ?, ?)`,
       );
       for (const step of input.steps) {
-        insertStep.run(id, step.key, step.taskId, timestamp, timestamp);
+        insertStep.run(
+          id,
+          step.key,
+          step.taskId,
+          step.access ?? "write",
+          step.concurrencyKey ?? "default",
+          timestamp,
+          timestamp,
+        );
       }
       for (const step of input.steps) {
         for (const dependency of step.dependsOn ?? []) {
@@ -482,6 +494,8 @@ export class SqliteStore
       key: row.key,
       taskId: row.task_id,
       status: row.status,
+      access: row.access_mode,
+      concurrencyKey: row.concurrency_key,
       dependsOn: (
         dependencyStatement.all(id, row.key) as unknown as {
           depends_on_key: string;
@@ -511,20 +525,43 @@ export class SqliteStore
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new Error("Workflow scheduling limit must be between 1 and 100.");
     }
-    if ((await this.getWorkflow(workflowId)) === undefined) {
+    const current = await this.getWorkflow(workflowId);
+    if (current === undefined) {
       throw new Error(`Workflow not found: ${workflowId}`);
+    }
+    if (
+      current.status === "succeeded" ||
+      current.status === "failed" ||
+      current.status === "cancelled"
+    ) {
+      return [];
     }
     const timestamp = this.#now().toISOString();
     const update = this.#database.prepare(
       `UPDATE workflow_steps SET status = 'ready', updated_at = ?
        WHERE workflow_id = ? AND key = ? AND status = 'pending'`,
     );
-    let rows: { key: string }[] = [];
+    const rows: {
+      key: string;
+      access_mode: WorkflowAccessMode;
+      concurrency_key: string;
+    }[] = [];
     this.#database.exec("BEGIN IMMEDIATE");
     try {
-      rows = this.#database
+      const active = this.#database
         .prepare(
-          `SELECT candidate.key
+          `SELECT access_mode, concurrency_key
+           FROM workflow_steps
+           WHERE workflow_id = ? AND status IN ('ready', 'running')`,
+        )
+        .all(workflowId) as unknown as {
+        access_mode: WorkflowAccessMode;
+        concurrency_key: string;
+      }[];
+      const candidates = this.#database
+        .prepare(
+          `SELECT candidate.key, candidate.access_mode,
+                  candidate.concurrency_key
            FROM workflow_steps candidate
            WHERE candidate.workflow_id = ?
              AND candidate.status = 'pending'
@@ -537,11 +574,43 @@ export class SqliteStore
                WHERE dependency.workflow_id = candidate.workflow_id
                  AND dependency.step_key = candidate.key
                  AND prerequisite.status != 'succeeded'
-             )
-           ORDER BY candidate.rowid
-           LIMIT ?`,
+           )
+           ORDER BY candidate.rowid`,
         )
-        .all(workflowId, limit) as unknown as { key: string }[];
+        .all(workflowId) as unknown as typeof rows;
+      const locks = new Map<string, { readers: number; writer: boolean }>();
+      for (const step of active) {
+        const lock = locks.get(step.concurrency_key) ?? {
+          readers: 0,
+          writer: false,
+        };
+        if (step.access_mode === "write") lock.writer = true;
+        else lock.readers += 1;
+        locks.set(step.concurrency_key, lock);
+      }
+      const waitingWriter = new Set<string>();
+      for (const candidate of candidates) {
+        if (rows.length >= limit) break;
+        const lock = locks.get(candidate.concurrency_key) ?? {
+          readers: 0,
+          writer: false,
+        };
+        if (candidate.access_mode === "write") {
+          if (!lock.writer && lock.readers === 0) {
+            rows.push(candidate);
+            lock.writer = true;
+          } else {
+            waitingWriter.add(candidate.concurrency_key);
+          }
+        } else if (
+          !lock.writer &&
+          !waitingWriter.has(candidate.concurrency_key)
+        ) {
+          rows.push(candidate);
+          lock.readers += 1;
+        }
+        locks.set(candidate.concurrency_key, lock);
+      }
       for (const row of rows) update.run(timestamp, workflowId, row.key);
       if (rows.length > 0) {
         this.#database
@@ -767,6 +836,8 @@ export class SqliteStore
         key TEXT NOT NULL,
         task_id TEXT NOT NULL REFERENCES tasks(id),
         status TEXT NOT NULL,
+        access_mode TEXT NOT NULL DEFAULT 'write',
+        concurrency_key TEXT NOT NULL DEFAULT 'default',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (workflow_id, key),
@@ -786,6 +857,25 @@ export class SqliteStore
         ON workflow_steps(workflow_id, status);
       INSERT OR IGNORE INTO schema_migrations(version, applied_at)
         VALUES (5, datetime('now'));
+    `);
+    const workflowStepColumns = this.#database
+      .prepare("PRAGMA table_info(workflow_steps)")
+      .all() as unknown as { name: string }[];
+    if (!workflowStepColumns.some((column) => column.name === "access_mode")) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'write';",
+      );
+    }
+    if (
+      !workflowStepColumns.some((column) => column.name === "concurrency_key")
+    ) {
+      this.#database.exec(
+        "ALTER TABLE workflow_steps ADD COLUMN concurrency_key TEXT NOT NULL DEFAULT 'default';",
+      );
+    }
+    this.#database.exec(`
+      INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+        VALUES (6, datetime('now'));
     `);
   }
 
@@ -884,6 +974,12 @@ function validateWorkflow(input: NewWorkflowGraph): void {
     throw new Error("Workflow steps must reference unique tasks.");
   }
   for (const step of input.steps) {
+    const concurrencyKey = step.concurrencyKey ?? "default";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,179}$/.test(concurrencyKey)) {
+      throw new Error(
+        `Workflow step '${step.key}' has an invalid concurrency key.`,
+      );
+    }
     for (const dependency of step.dependsOn ?? []) {
       if (!keys.has(dependency)) {
         throw new Error(
@@ -920,6 +1016,8 @@ function assertMatchingWorkflow(
     steps: workflow.steps.map((step) => ({
       key: step.key,
       taskId: step.taskId,
+      access: step.access,
+      concurrencyKey: step.concurrencyKey,
       dependsOn: step.dependsOn,
     })),
     metadata: workflow.metadata,
@@ -929,6 +1027,8 @@ function assertMatchingWorkflow(
     steps: input.steps.map((step) => ({
       key: step.key,
       taskId: step.taskId,
+      access: step.access ?? "write",
+      concurrencyKey: step.concurrencyKey ?? "default",
       dependsOn: step.dependsOn ?? [],
     })),
     metadata: input.metadata ?? {},

@@ -145,11 +145,23 @@ describe("SqliteStore", () => {
       idempotencyKey: "workflow:1",
       name: "research-security-build",
       steps: [
-        { key: "research", taskId: research.id },
-        { key: "security", taskId: security.id },
+        {
+          key: "research",
+          taskId: research.id,
+          access: "read",
+          concurrencyKey: "project",
+        },
+        {
+          key: "security",
+          taskId: security.id,
+          access: "read",
+          concurrencyKey: "project",
+        },
         {
           key: "build",
           taskId: build.id,
+          access: "write",
+          concurrencyKey: "project",
           dependsOn: ["research", "security"],
         },
       ],
@@ -207,11 +219,23 @@ describe("SqliteStore", () => {
           idempotencyKey: "workflow:1",
           name: "research-security-build",
           steps: [
-            { key: "research", taskId: research.id },
-            { key: "security", taskId: security.id },
+            {
+              key: "research",
+              taskId: research.id,
+              access: "read",
+              concurrencyKey: "project",
+            },
+            {
+              key: "security",
+              taskId: security.id,
+              access: "read",
+              concurrencyKey: "project",
+            },
             {
               key: "build",
               taskId: build.id,
+              access: "write",
+              concurrencyKey: "project",
               dependsOn: ["research", "security"],
             },
           ],
@@ -233,5 +257,73 @@ describe("SqliteStore", () => {
       }),
     ).rejects.toThrow("contains a cycle");
     reopened.close();
+  });
+
+  it("serializes writes and prevents later reads from bypassing a waiting writer", async () => {
+    const store = new SqliteStore(":memory:");
+    const taskIds: string[] = [];
+    for (const goal of ["first read", "write", "later read"]) {
+      taskIds.push((await store.create({ goal, capability: "test" })).task.id);
+    }
+    const workflow = await store.createWorkflow({
+      name: "fair-resource-access",
+      steps: [
+        {
+          key: "read-first",
+          taskId: taskIds[0]!,
+          access: "read",
+          concurrencyKey: "repository",
+        },
+        {
+          key: "write",
+          taskId: taskIds[1]!,
+          access: "write",
+          concurrencyKey: "repository",
+        },
+        {
+          key: "read-later",
+          taskId: taskIds[2]!,
+          access: "read",
+          concurrencyKey: "repository",
+        },
+      ],
+    });
+
+    expect(
+      (await store.scheduleReadySteps(workflow.id)).map((step) => step.key),
+    ).toEqual(["read-first"]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "read-first",
+      ["ready"],
+      "running",
+    );
+    expect(await store.scheduleReadySteps(workflow.id)).toEqual([]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "read-first",
+      ["running"],
+      "succeeded",
+    );
+    expect(
+      (await store.scheduleReadySteps(workflow.id)).map((step) => step.key),
+    ).toEqual(["write"]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "write",
+      ["ready"],
+      "running",
+    );
+    expect(await store.scheduleReadySteps(workflow.id)).toEqual([]);
+    await store.transitionWorkflowStep(
+      workflow.id,
+      "write",
+      ["running"],
+      "succeeded",
+    );
+    expect(
+      (await store.scheduleReadySteps(workflow.id)).map((step) => step.key),
+    ).toEqual(["read-later"]);
+    store.close();
   });
 });

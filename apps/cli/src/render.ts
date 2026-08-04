@@ -148,7 +148,7 @@ export function renderHuman(command: CliCommand, value: unknown): string {
         const dependencies = Array.isArray(step.dependsOn)
           ? step.dependsOn.join(",")
           : "";
-        return `${stringValue(step.status)}  ${stringValue(step.key)}  task=${stringValue(step.taskId)}  depends=${dependencies || "-"}`;
+        return `${stringValue(step.status)}  ${stringValue(step.key)}  ${stringValue(step.access)}/${stringValue(step.concurrencyKey)}  task=${stringValue(step.taskId)}  depends=${dependencies || "-"}`;
       }),
     ].join("\n");
   }

@@ -144,6 +144,13 @@ dependency blocking from agent execution. The build-review workflow records
 `conductor workflow <workflow-id>`. Leases and reconciliation for processes that
 stop while a step is running are a later slice.
 
+Each step also declares `read` or `write` access and a concurrency key naming
+the protected resource. Reads may run together, while writes exclude every other
+ready or running access with the same key. A waiting writer prevents later reads
+from bypassing it. Missing declarations default to `write/default`, which favors
+safety over concurrency. A bounded executor runs compatible ready steps as one
+wave and records all outcomes before scheduling the next wave.
+
 ## Memory
 
 Memory is a port with ingestion, retrieval, provenance, retention, redaction,

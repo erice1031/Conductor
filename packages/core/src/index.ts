@@ -507,10 +507,17 @@ export class EngineeringWorkflow {
               : { idempotencyKey: `${idempotencyKey}:workflow` }),
             name: "engineering-build-review",
             steps: [
-              { key: "build", taskId: builderTask.id },
+              {
+                key: "build",
+                taskId: builderTask.id,
+                access: "write",
+                concurrencyKey: `workspace:${builderTask.id}`,
+              },
               {
                 key: "review",
                 taskId: reviewTask.id,
+                access: "read",
+                concurrencyKey: `workspace:${builderTask.id}`,
                 dependsOn: ["build"],
               },
             ],
@@ -589,6 +596,98 @@ export class EngineeringWorkflow {
       await this.#workflows.transitionWorkflowStep(
         workflow.id,
         stepKey,
+        ["running"],
+        "failed",
+      );
+      throw error;
+    }
+  }
+}
+
+export class WorkflowExecutor {
+  readonly #conductor: Conductor;
+  readonly #workflows: WorkflowStore;
+  readonly #maxConcurrency: number;
+
+  constructor(
+    conductor: Conductor,
+    workflows: WorkflowStore,
+    maxConcurrency = 4,
+  ) {
+    if (
+      !Number.isInteger(maxConcurrency) ||
+      maxConcurrency < 1 ||
+      maxConcurrency > 32
+    ) {
+      throw new Error("Workflow concurrency must be between 1 and 32.");
+    }
+    this.#conductor = conductor;
+    this.#workflows = workflows;
+    this.#maxConcurrency = maxConcurrency;
+  }
+
+  async run(workflowId: string): Promise<WorkflowGraph> {
+    for (;;) {
+      let workflow = await this.#workflows.getWorkflow(workflowId);
+      if (workflow === undefined) {
+        throw new Error(`Workflow not found: ${workflowId}`);
+      }
+      if (
+        workflow.status === "succeeded" ||
+        workflow.status === "failed" ||
+        workflow.status === "cancelled"
+      ) {
+        return workflow;
+      }
+      await this.#workflows.scheduleReadySteps(
+        workflowId,
+        this.#maxConcurrency,
+      );
+      workflow = (await this.#workflows.getWorkflow(workflowId))!;
+      const ready = workflow.steps
+        .filter((step) => step.status === "ready")
+        .slice(0, this.#maxConcurrency);
+      if (ready.length === 0) {
+        if (workflow.steps.some((step) => step.status === "running")) {
+          throw new Error(
+            `Workflow ${workflowId} has in-flight steps that require reconciliation.`,
+          );
+        }
+        throw new Error(
+          `Workflow ${workflowId} has no dependency-ready steps.`,
+        );
+      }
+      const outcomes = await Promise.allSettled(
+        ready.map(async (step) => await this.#execute(workflowId, step)),
+      );
+      const failure = outcomes.find(
+        (outcome): outcome is PromiseRejectedResult =>
+          outcome.status === "rejected",
+      );
+      if (failure !== undefined) throw failure.reason;
+    }
+  }
+
+  async #execute(workflowId: string, step: WorkflowGraph["steps"][number]) {
+    await this.#workflows.transitionWorkflowStep(
+      workflowId,
+      step.key,
+      ["ready"],
+      "running",
+    );
+    try {
+      const execution = await this.#conductor.execute(step.taskId);
+      await this.#workflows.transitionWorkflowStep(
+        workflowId,
+        step.key,
+        ["running"],
+        "succeeded",
+      );
+      return execution;
+    } catch (error) {
+      await this.#workflows.transitionWorkflowStep(
+        workflowId,
+        step.key,
         ["running"],
         "failed",
       );

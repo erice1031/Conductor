@@ -41,11 +41,14 @@ export type WorkflowStatus =
   "pending" | "running" | "succeeded" | "failed" | "cancelled";
 export type WorkflowStepStatus =
   "pending" | "ready" | "running" | "succeeded" | "failed" | "cancelled";
+export type WorkflowAccessMode = "read" | "write";
 
 export interface WorkflowStep {
   readonly key: string;
   readonly taskId: TaskId;
   readonly status: WorkflowStepStatus;
+  readonly access: WorkflowAccessMode;
+  readonly concurrencyKey: string;
   readonly dependsOn: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -68,6 +71,8 @@ export interface NewWorkflowGraph {
   readonly steps: readonly {
     readonly key: string;
     readonly taskId: TaskId;
+    readonly access?: WorkflowAccessMode;
+    readonly concurrencyKey?: string;
     readonly dependsOn?: readonly string[];
   }[];
   readonly metadata?: Readonly<Record<string, unknown>>;
