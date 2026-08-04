@@ -36,7 +36,8 @@ and inspect a durable, attributable result after restart.
 - [x] Add audited list, inspect, accept-to-branch, and discard controls.
 - [x] Add a composite approval-build-review-decision workflow.
 - [x] Add typed CLI subcommands, human output, JSON mode, and concise errors.
-- [ ] Add allowlisted shell and Git tools with effect declarations.
+- [x] Add tested project rules that forbid builder escalation into shared Git,
+      deployment, remote access, and publication.
 - Produce artifacts and review evidence without automatic merge or deployment.
 - Record token use, latency, failures, and estimated cost.
 

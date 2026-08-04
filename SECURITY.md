@@ -20,6 +20,12 @@ External communication, deletion, deployment, infrastructure changes, secret
 access, and repository publication require explicit approval. An adapter must
 fail closed when policy or approval infrastructure is unavailable.
 
+Codex builders also load project rules from `.codex/rules/conductor.rules`.
+Those rules forbid escalation into commits, pushes, releases, remote hosts,
+infrastructure runtimes, direct network transfer, and package publication. Rules
+supplement the workspace sandbox and approval engine; they do not replace either
+boundary.
+
 ## Reporting
 
 Until a private reporting channel exists, do not open public issues containing

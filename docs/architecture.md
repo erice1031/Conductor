@@ -146,6 +146,19 @@ Every execution will emit a trace containing:
 
 Sensitive content is redacted before emission. Logs are not memory.
 
+## Builder command enforcement
+
+The builder runs inside a workspace-write sandbox. Project-scoped Codex rules
+add a second boundary for commands that request escalation outside that sandbox.
+They forbid shared Git mutations, publication, deployment, infrastructure tools,
+remote-host access, direct transfer tools, and package publishing. Read-only Git
+inspection and local build/test commands remain available under normal sandbox
+enforcement.
+
+Rules are experimental in Codex and load only for a trusted project layer, so
+Conductor validates them with `codex execpolicy check` during every quality
+gate. The approval engine remains authoritative for Conductor lifecycle actions.
+
 ## Persistence
 
 The MVP should use PostgreSQL for tasks, workflows, approvals, and audit

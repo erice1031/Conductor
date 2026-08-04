@@ -1,0 +1,90 @@
+# Conductor builders may edit and validate inside an isolated worktree, but they
+# may not publish, integrate, deploy, or escalate into shared repository state.
+
+prefix_rule(
+    pattern = ["git", ["add", "commit", "push", "merge", "rebase", "reset", "clean", "checkout", "switch", "restore", "rm", "tag"]],
+    decision = "forbidden",
+    justification = "Conductor preserves builder changes uncommitted. Use the separately approved workspace lifecycle commands.",
+    match = [
+        "git add .",
+        "git commit -m change",
+        "git push origin main",
+        "git reset --hard HEAD",
+        "git switch -c feature",
+    ],
+    not_match = [
+        "git status --short",
+        "git diff --stat",
+        "git log -1",
+    ],
+)
+
+prefix_rule(
+    pattern = ["gh", ["pr", "release"]],
+    decision = "forbidden",
+    justification = "Publishing pull requests or releases requires a future explicit Conductor approval workflow.",
+    match = [
+        "gh pr create --fill",
+        "gh pr merge 12",
+        "gh release create v1.0.0",
+    ],
+)
+
+prefix_rule(
+    pattern = [["docker", "docker-compose", "kubectl", "helm", "terraform", "tofu", "ansible", "ansible-playbook"]],
+    decision = "forbidden",
+    justification = "Container and infrastructure actions are outside the approved builder scope.",
+    match = [
+        "docker compose up -d",
+        "kubectl apply -f deployment.yaml",
+        "terraform apply",
+        "ansible-playbook deploy.yaml",
+    ],
+)
+
+prefix_rule(
+    pattern = [["ssh", "scp", "sftp", "rsync"]],
+    decision = "forbidden",
+    justification = "Remote host access requires a dedicated approved operations workflow.",
+    match = [
+        "ssh server.example.com",
+        "scp artifact.tar server:/tmp",
+        "rsync -a build/ server:/srv/app",
+    ],
+)
+
+prefix_rule(
+    pattern = [["curl", "wget"]],
+    decision = "forbidden",
+    justification = "Direct network transfer is not allowed for the initial builder role.",
+    match = [
+        "curl -X POST https://example.com/hook",
+        "wget https://example.com/archive.tar",
+    ],
+)
+
+prefix_rule(
+    pattern = ["npm", ["publish", "unpublish", "deprecate", "owner", "token"]],
+    decision = "forbidden",
+    justification = "Package publication and account changes require a dedicated approved release workflow.",
+    match = [
+        "npm publish",
+        "npm unpublish package-name",
+        "npm token list",
+    ],
+    not_match = [
+        "npm test",
+        "npm run build",
+        "npm install",
+    ],
+)
+
+prefix_rule(
+    pattern = [["cargo", "twine"], "publish"],
+    decision = "forbidden",
+    justification = "Package publication requires a dedicated approved release workflow.",
+    match = [
+        "cargo publish",
+        "twine publish dist/package.whl",
+    ],
+)

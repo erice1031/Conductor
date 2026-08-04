@@ -15,6 +15,7 @@ replaceable adapters.
 - Memory belongs to the platform, not an individual agent.
 - Runtime actions must be observable and auditable.
 - Provider credentials never enter source control.
+- Builder command escalation is constrained by tested project Codex rules.
 
 ## Repository layout
 
@@ -40,6 +41,10 @@ npm install
 npm run check
 npm run conductor -- help
 ```
+
+`npm run check` includes `codex execpolicy` tests for allowed validation
+commands and forbidden publication, deployment, remote-access, and shared-Git
+commands.
 
 The CLI invokes the locally installed Codex CLI in non-interactive mode and
 reuses its saved ChatGPT authentication. Conductor launches it ephemerally in a
