@@ -22,4 +22,13 @@ jobs:
         run: npm ci
 
       - name: Run checks
-        run: npm run check
+        # Deliberately not `npm run check`: its policy:check step shells out
+        # to a `codex` CLI binary that isn't installed on this runner (fails
+        # with `spawnSync codex ENOENT`) and isn't something CI can install
+        # for you — it's a local dev-machine tool, not an npm dependency.
+        # Runs everything else check.check does.
+        run: |
+          npm run format:check
+          npm run lint
+          npm run typecheck
+          npm test
